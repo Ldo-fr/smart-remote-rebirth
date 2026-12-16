@@ -105,6 +105,35 @@ class MockRequest:
         return self._json_data
 
 
+# Entités exposées par défaut (le webhook refuse tout appel sans entité exposée)
+_E2E_EXPOSED_ENTITIES: tuple[str, ...] = tuple([
+    "light.bulb",
+    "light.desk",
+    "light.desk_lamp",
+    "light.dining_room",
+    "light.garden_spot",
+    "light.hallway",
+    "light.kitchen",
+    "light.living_room",
+    "light.living_room_ceiling",
+    "light.terrace",
+    "light.turn_off",
+    "media_player.living_room_tv",
+    "scene.movie_night",
+    "scene.relaxation",
+    "switch.boiler",
+    "switch.coffee_maker",
+    "switch.espresso",
+    "switch.fan",
+    "switch.heater",
+    "switch.irrigation",
+    "switch.kitchen_coffee",
+    "switch.kitchen_fan",
+    "switch.kitchen_plug",
+    "switch.lamp",
+])
+
+
 def create_mock_entry(
     entry_id: str,
     server: MockSmartRemoteServer,
@@ -128,7 +157,7 @@ def create_mock_entry(
             CONF_SESSION_WRITE_KEY: "03" * 32,
             CONF_SESSION_READ_KEY: "04" * 32,
         },
-        options=options or {},
+        options=options if options is not None else {CONF_ENTITIES: list(_E2E_EXPOSED_ENTITIES)},
     )
 
 
@@ -155,7 +184,7 @@ class TestPhase4Tier1FeatureCoverage(unittest.IsolatedAsyncioTestCase):
         setup_ok = await async_setup_entry(self.hass, entry)
         self.assertTrue(setup_ok)
 
-        expected_webhook_id = f"smart_remote_{entry.entry_id}"
+        expected_webhook_id = async_get_webhook_id(entry)
         self.assertTrue(self.hass.webhook.has_webhook(expected_webhook_id))
 
         wh_info = self.hass.webhook.get_webhook(expected_webhook_id)
@@ -178,7 +207,7 @@ class TestPhase4Tier1FeatureCoverage(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("t1_light_01", self.server)
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         payload = {
             "domain": "light",
@@ -207,7 +236,7 @@ class TestPhase4Tier1FeatureCoverage(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("t1_switch_01", self.server)
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         target_entities = ["switch.kitchen_plug", "switch.coffee_maker"]
         payload = {
@@ -232,7 +261,7 @@ class TestPhase4Tier1FeatureCoverage(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("t1_scene_01", self.server)
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         payload = {
             "domain": "scene",
@@ -258,7 +287,7 @@ class TestPhase4Tier1FeatureCoverage(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("t1_media_01", self.server)
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         payload = {
             "domain": "media_player",
@@ -282,7 +311,7 @@ class TestPhase4Tier1FeatureCoverage(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("t1_prefix_01", self.server)
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         # Action passée sous la forme "light.turn_off" au lieu de "turn_off"
         payload = {
@@ -307,7 +336,7 @@ class TestPhase4Tier1FeatureCoverage(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("t1_bus_01", self.server)
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         received_events = []
         self.hass.bus.async_listen(
@@ -421,10 +450,10 @@ class TestPhase4Tier2BoundaryAndCornerCases(unittest.IsolatedAsyncioTestCase):
         self.hass = HomeAssistant()
         self.server = MockSmartRemoteServer(pair_setup_delay=0.01)
         await self.server.start()
-        self.entry = create_mock_entry("t2_entry", self.server)
+        self.entry = create_mock_entry("t2_entry", self.server, options={})
         self.hass.config_entries.async_add(self.entry)
         await async_setup_entry(self.hass, self.entry)
-        self.wh_id = f"smart_remote_{self.entry.entry_id}"
+        self.wh_id = async_get_webhook_id(self.entry)
 
     async def asyncTearDown(self) -> None:
         if self.hass.webhook.has_webhook(self.wh_id):
@@ -642,7 +671,7 @@ class TestPhase4Tier3CrossFeatureInteractions(unittest.IsolatedAsyncioTestCase):
         self.assertIn("done", self.server.lua_steps_called)
 
         # La télécommande physique envoie un appui bouton vers le webhook enregistré
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
         press_payload = {
             "domain": "light",
             "action": "turn_on",
@@ -682,7 +711,7 @@ class TestPhase4Tier3CrossFeatureInteractions(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("t3_reload_01", self.server)
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         # Lance 5 appels de webhooks simultanés tout en déclenchant un reload
         async def call_webhook():
@@ -722,7 +751,7 @@ class TestPhase4Tier3CrossFeatureInteractions(unittest.IsolatedAsyncioTestCase):
         self.hass.config_entries.async_add(entry)
         await async_setup_entry(self.hass, entry)
 
-        original_wh_id = f"smart_remote_{entry.entry_id}"
+        original_wh_id = async_get_webhook_id(entry)
         self.assertTrue(self.hass.webhook.has_webhook(original_wh_id))
 
         flow = SevenhugsConfigFlow()
@@ -805,7 +834,7 @@ class TestPhase4Tier4RealWorldWorkloads(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
         self.assertIn("done", self.server.lua_steps_called)
 
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
 
         # Écouteur global sur le bus
         captured_events = []
@@ -881,7 +910,7 @@ class TestPhase4Tier4RealWorldWorkloads(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coordinator._consecutive_failures, 2)
 
         # L'utilisateur appuie sur un bouton physique pendant le réveil
-        wh_id = f"smart_remote_{entry.entry_id}"
+        wh_id = async_get_webhook_id(entry)
         press_payload = {
             "domain": "light",
             "action": "turn_off",

@@ -75,6 +75,11 @@ DEFAULT_TRIGGER_RESYNC: bool = False
 EVENT_BUTTON_PRESSED = "smart_remote_button_pressed"
 EVENT_SEVENHUGS_BUTTON_PRESSED = "smart_remote_button_pressed"  # Alias rétro-compatible
 WEBHOOK_ID_PREFIX = "smart_remote_"
+# Identifiant secret du webhook (préfixe + entry_id + jeton aléatoire), persisté dans entry.data
+CONF_WEBHOOK_ID = "webhook_id"
+# Ancien webhook devinable (smart_remote_<entry_id>) maintenu actif tant que les boutons déjà poussés
+# sur la télécommande n'ont pas été re-provisionnés avec l'URL secrète (première synchronisation réussie)
+CONF_LEGACY_WEBHOOK_PENDING = "legacy_webhook_pending"
 
 # Ports et services réseau
 DEFAULT_PORT = 80

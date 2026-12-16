@@ -165,6 +165,7 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
             client=self.client,
         )
         self.hass.data[DOMAIN] = {self.entry_id: {"client": self.client}}
+        self.hass.config_entries.async_add(self.entry)
 
     # =========================================================================
     # 1. INITIALISATION ET CONFIGURATION

@@ -41,9 +41,9 @@ Native **Home Assistant** integration (compatible with HACS / Marketplace) and l
 | :--- | :---: | :--- |
 | **Local Graphical Pairing (Config Flow)** | ✅ Operational | Automatic mDNS discovery (`_smart_remote._tcp.local.`), 8-digit PIN entry in Home Assistant UI, non-blocking asynchronous SRP-6a computation. |
 | **Status & Connectivity (Diagnostics)** | ✅ Operational | Connection status tracking (online / deep sleep / disconnected) via periodic local polling and hardware metadata inspection (firmware, MAC, serial). |
-| **Bidirectional Control (Local Webhooks)** | ✅ Operational | Secure (`local_only=True`) touch screen button presses reception triggering instantaneous HA services (`light`, `switch`, `scene`, `media_player`, etc.). |
+| **Bidirectional Control (Local Webhooks)** | ✅ Operational | Secure touch screen button presses reception (`local_only=True`, secret webhook URL, only the entities you expose can be controlled) triggering instantaneous HA services (`light`, `switch`, `scene`, `media_player`, etc.). |
 | **Automation Events** | ✅ Operational | Systematic firing of the `smart_remote_button_pressed` event on the Home Assistant event bus. |
-| **Deep Sleep Management** | ✅ Operational | Tolerance to Wi-Fi sleep cycles when the remote sleeps and seamless keep-alive reconnection when picked up. |
+| **Deep Sleep Management** | ✅ Operational | Tolerance to Wi-Fi sleep cycles when the remote sleeps and seamless keep-alive reconnection when picked up; a button sync that failed while the remote was asleep is retried automatically on wake-up. |
 | **Entity Management & Cleanup (Options Flow)** | ✅ Operational | Graphical UI in Home Assistant to select exposed entities and permanently delete legacy carousel devices/groups. |
 | **Carousel Ordering & Screen Renaming** | ✅ Operational | Reorder screens in the remote carousel, rename or hide screens, and pin the Home Assistant screen first via UI or `smart_remote_rebirth.set_carousel_order`. |
 | **6x12 Custom UI Touchscreen Grid Builder** | ✅ Operational | 1-click per-device graphical editor in **⚙️ Configure** (and `set_custom_ui_layout` / `restore_custom_ui_layout` services) to customize the `6x12` grid (`volume_channel`, `navigation`, `numpad`, `2x2` buttons, long-press, multi-page auto-pagination). |
@@ -97,6 +97,11 @@ Once the integration is installed and Home Assistant has restarted:
 
 > [!TIP]
 > Once paired, cryptographic session keys are securely stored in Home Assistant. You will **never need to re-enter a PIN code**, even after restarting Home Assistant or rebooting the remote control.
+
+> [!IMPORTANT]
+> **Webhook security.** The remote's buttons call Home Assistant through a webhook URL containing a random secret, and only the entities you expose in **⚙️ Configure** can be controlled through it. With no exposed entity, every call is rejected.
+>
+> **Upgrading from 0.9.x or earlier:** on the first start after the update, the integration generates this secret URL and pushes the buttons again to the remote. If the remote is asleep at that moment, the old URL keeps working (with the same checks) until the buttons are pushed successfully. The integration retries automatically as soon as the remote wakes up (picked up, or a button pressed on it) and at every Home Assistant start; you can also retry right away with the **Force sync** button.
 
 ---
 

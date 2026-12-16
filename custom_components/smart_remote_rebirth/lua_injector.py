@@ -11,10 +11,10 @@ et aux cycles de veille du matériel, et l'intégration avec le webhook local.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable, Mapping
 import inspect
 import json
 import logging
-from collections.abc import Iterable, Mapping
 from typing import Any
 
 try:
@@ -49,7 +49,7 @@ try:
         DEFAULT_WEBHOOK_SCREEN_NAME,
         DOMAIN,
     )
-    from .webhook import async_generate_webhook_url
+    from .webhook import async_finalize_webhook_migration, async_generate_webhook_url
 except (ImportError, ValueError):
     from custom_components.smart_remote_rebirth.client import (
         AsyncSmartRemoteClient,
@@ -68,6 +68,7 @@ except (ImportError, ValueError):
         DOMAIN,
     )
     from custom_components.smart_remote_rebirth.webhook import (
+        async_finalize_webhook_migration,
         async_generate_webhook_url,
     )
 
@@ -141,6 +142,11 @@ class SmartRemoteLuaInjector:
         self._lock = asyncio.Lock()
         self._sync_lock = self._lock
         self._pending_resync: bool = False
+
+    @property
+    def pending_resync(self) -> bool:
+        """True si la dernière synchronisation a échoué et doit être retentée au prochain réveil."""
+        return self._pending_resync
 
     @property
     def _entry_title(self) -> str:
@@ -371,6 +377,7 @@ class SmartRemoteLuaInjector:
                     self._entry_title,
                 )
                 self._pending_resync = False
+                self._finalize_webhook_migration()
                 return True
 
             # 4. Envoi effectif vers l'assistant Lua avec tolérance de veille et d'erreurs
@@ -396,6 +403,7 @@ class SmartRemoteLuaInjector:
                         self._entry_title,
                     )
                     self._pending_resync = False
+                    self._finalize_webhook_migration()
                     self._notify_coordinator_wake_up("lua_sync")
                     return True
 
@@ -464,6 +472,13 @@ class SmartRemoteLuaInjector:
             )
         except Exception as err:
             _LOGGER.debug("Mise à jour post-sync de carousel_order ignorée : %s", err)
+
+    def _finalize_webhook_migration(self) -> None:
+        """Retire l'ancien webhook devinable une fois les boutons re-provisionnés avec l'URL secrète."""
+        try:
+            async_finalize_webhook_migration(self.hass, self.entry)
+        except Exception as err:
+            _LOGGER.debug("Clôture de la migration du webhook ignorée : %s", err)
 
     def _notify_coordinator_wake_up(self, reason: str = "lua_sync") -> None:
         """Notifie le coordinateur d'un réveil confirmé suite à une synchronisation réussie."""

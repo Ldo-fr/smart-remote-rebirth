@@ -5,7 +5,6 @@ exclude = [
     ".git",
     ".pylib",
     "tests",
-    "*.py",
 ]
 
 [tool.ruff.lint]
@@ -20,3 +19,8 @@ ignore = [
     "E501", # line too long
     "E402", # module level import not at top of file (needed for local .pylib fallback)
 ]
+
+[tool.ruff.lint.isort]
+# Style Home Assistant : imports triés par nom sans distinguer "import" et "from"
+force-sort-within-sections = true
+combine-as-imports = true

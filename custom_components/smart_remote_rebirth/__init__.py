@@ -55,9 +55,11 @@ from .const import (
     CONF_CAROUSEL_ORDER,
     CONF_DELETE_DEVICES,
     CONF_HOST,
+    CONF_LEGACY_WEBHOOK_PENDING,
     CONF_PIN_HA_FIRST,
     CONF_PORT,
     CONF_TRIGGER_RESYNC,
+    CONF_WEBHOOK_ID,
     CONF_WEBHOOK_SCREEN_NAME,
     DEFAULT_AUTO_SYNC_WEBHOOKS,
     DEFAULT_PIN_HA_FIRST,
@@ -68,6 +70,7 @@ from .const import (
     SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
     SERVICE_SET_CAROUSEL_ORDER,
     SERVICE_SET_CUSTOM_UI_LAYOUT,
+    WEBHOOK_ID_PREFIX,
 )
 from .coordinator import (
     SevenhugsDataUpdateCoordinator,
@@ -76,7 +79,11 @@ from .coordinator import (
 )
 from .custom_ui import build_custom_ui_payload, resolve_component_id_from_carousel
 from .lua_injector import SevenhugsLuaInjector, SmartRemoteLuaInjector
-from .webhook import async_register_webhook, async_unregister_webhook
+from .webhook import (
+    async_build_secret_webhook_id,
+    async_register_webhook,
+    async_unregister_webhook,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,6 +215,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Premier rafraîchissement d'état initial, webhook, écouteur d'options, aiguillage des plateformes et sync
     try:
+        # Migration : attribue un identifiant de webhook secret (non devinable) aux entrées qui n'en ont pas.
+        # Les boutons déjà poussés sur la télécommande pointent vers l'ancienne URL : ils sont
+        # re-provisionnés par une synchronisation forcée plus bas, même si auto_sync_webhooks est désactivé,
+        # et à chaque démarrage tant que la transition n'est pas close (télécommande en veille).
+        webhook_id_migrated = _async_ensure_secret_webhook_id(hass, entry)
+        entry_data = getattr(entry, "data", None)
+        legacy_webhook_pending = isinstance(entry_data, Mapping) and entry_data.get(CONF_LEGACY_WEBHOOK_PENDING) is True
+
         # Enregistrement du webhook local sécurisé (Phase 4 / Requirement R1)
         webhook_id = async_register_webhook(hass, entry)
         runtime_data.webhook_id = webhook_id
@@ -221,6 +236,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Initial refresh failed: {exc}")
 
         # Écouteur de rechargement lors de la modification des options
+        setup_options = getattr(entry, "options", None)
+        runtime_data["_options_at_setup"] = dict(setup_options) if isinstance(setup_options, Mapping) else {}
         if hasattr(entry, "add_update_listener") and hasattr(entry, "async_on_unload"):
             entry.async_on_unload(entry.add_update_listener(update_listener))
 
@@ -260,7 +277,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     _LOGGER.warning("Erreur lors de la suppression d'appareils sur la télécommande: %s", del_err)
 
         auto_sync = options.get(CONF_AUTO_SYNC_WEBHOOKS, DEFAULT_AUTO_SYNC_WEBHOOKS)
-        trigger_resync = options.get(CONF_TRIGGER_RESYNC, False)
+        trigger_resync = options.get(CONF_TRIGGER_RESYNC, False) or webhook_id_migrated or legacy_webhook_pending
         carousel_order_opt = options.get(CONF_CAROUSEL_ORDER)
         if isinstance(carousel_order_opt, list) and carousel_order_opt and not (trigger_resync or auto_sync):
             try:
@@ -298,6 +315,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _async_ensure_secret_webhook_id(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Génère et persiste un identifiant de webhook secret si la ConfigEntry n'en possède pas.
+
+    Retourne True si un nouvel identifiant a été attribué (les boutons de la télécommande
+    doivent alors être re-provisionnés avec la nouvelle URL).
+    """
+    data = getattr(entry, "data", None)
+    if not isinstance(data, Mapping):
+        return False
+    current = data.get(CONF_WEBHOOK_ID)
+    if isinstance(current, str) and current.startswith(WEBHOOK_ID_PREFIX):
+        return False
+
+    new_data = {**data, CONF_WEBHOOK_ID: async_build_secret_webhook_id(entry.entry_id)}
+    # Clé absente = entrée créée par une version antérieure : des boutons pointent peut-être déjà vers
+    # l'ancienne URL, qui reste servie jusqu'au re-provisionnement. Clé à None = nouvel appairage.
+    if CONF_WEBHOOK_ID not in data:
+        new_data[CONF_LEGACY_WEBHOOK_PENDING] = True
+    config_entries = getattr(hass, "config_entries", None)
+    if config_entries is not None and hasattr(config_entries, "async_update_entry"):
+        config_entries.async_update_entry(entry, data=new_data)
+    else:
+        entry.data = new_data
+    _LOGGER.info(
+        "Identifiant de webhook secret généré pour %s ; les boutons de la télécommande seront re-provisionnés",
+        entry.entry_id,
+    )
+    return True
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Décharge l'intégration et libère proprement le webhook, les plateformes, la session et le socket TCP."""
     # 1. Désenregistrement immédiat du webhook local pour rejeter tout nouvel appel entrant
@@ -317,6 +364,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data = getattr(entry, "runtime_data", None)
 
     if data:
+        coordinator = getattr(data, "coordinator", data.get("coordinator") if isinstance(data, dict) else None)
+        if coordinator is not None and hasattr(coordinator, "async_cancel_pending_resync"):
+            cancel_res = coordinator.async_cancel_pending_resync()
+            if asyncio.iscoroutine(cancel_res):
+                await cancel_res
+
         sync_task = data.get("_sync_task") if isinstance(data, dict) else getattr(data, "_sync_task", None)
         if sync_task is not None and hasattr(sync_task, "done") and not sync_task.done():
             sync_task.cancel()
@@ -497,7 +550,21 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Met à jour les options et recharge la configuration avec re-synchronisation."""
+    """Met à jour les options et recharge la configuration avec re-synchronisation.
+
+    Une mise à jour interne de ``entry.data`` (clôture de la migration du webhook) pose
+    ``_skip_reload_if_options`` avec les options du setup : si elles n'ont pas changé depuis, l'écouteur
+    ne recharge pas l'intégration. Un vrai changement d'options déclenche toujours le rechargement.
+    """
+    domain_data = getattr(hass, "data", {}).get(DOMAIN, {}) if hasattr(hass, "data") else {}
+    current = domain_data.get(entry.entry_id) if isinstance(domain_data, Mapping) else None
+    if isinstance(current, dict):
+        expected_options = current.pop("_skip_reload_if_options", None)
+        raw_options = getattr(entry, "options", None)
+        current_options = dict(raw_options) if isinstance(raw_options, Mapping) else {}
+        if expected_options is not None and expected_options == current_options:
+            return
+
     if hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_reload"):
         await hass.config_entries.async_reload(entry.entry_id)
         return

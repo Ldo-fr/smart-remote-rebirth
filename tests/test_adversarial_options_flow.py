@@ -86,6 +86,7 @@ from custom_components.smart_remote_rebirth.const import (
     MAX_POLLING_INTERVAL,
     MIN_POLLING_INTERVAL,
 )
+from custom_components.smart_remote_rebirth.webhook import async_get_webhook_id
 
 
 class TestSevenhugsOptionsFlowSchemaFuzzing(unittest.TestCase):
@@ -524,7 +525,7 @@ class TestSevenhugsOptionsFlowLifecycleIntegration(unittest.IsolatedAsyncioTestC
 
     async def test_webhook_persists_across_options_updates(self) -> None:
         """Garantit que le webhook local reste opérationnel et immuable lors des mises à jour d'options."""
-        wh_id = f"smart_remote_{self.entry.entry_id}"
+        wh_id = async_get_webhook_id(self.entry)
         self.assertIn(wh_id, self.hass.webhook._webhooks)
 
         # Première modification d'options
