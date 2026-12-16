@@ -141,8 +141,9 @@ Tous les identifiants exposés dans Home Assistant utilisent exclusivement le pr
 | Contrat | Valeur Normative | Fichier Source |
 | :--- | :--- | :--- |
 | **Domaine de l'intégration (`DOMAIN`)** | `"smart_remote_rebirth"` | `const.py` |
-| **Préfixe d'identifiant Webhook (`WEBHOOK_ID_PREFIX`)** | `"smart_remote_"` (ex: `smart_remote_{entry_id}`) | `const.py` / `webhook.py` |
-| **Route HTTP du Webhook** | `/api/webhook/smart_remote_{entry_id}` | `webhook.py` |
+| **Préfixe d'identifiant Webhook (`WEBHOOK_ID_PREFIX`)** | `"smart_remote_"` (ex: `smart_remote_{entry_id}_{secret}`) | `const.py` / `webhook.py` |
+| **Route HTTP du Webhook** | `/api/webhook/smart_remote_{entry_id}_{secret}` — `{secret}` : jeton aléatoire de 256 bits (64 caractères hexadécimaux) généré au premier démarrage et persisté dans `entry.data["webhook_id"]` | `webhook.py` |
+| **Politique d'autorisation du Webhook** | Refus par défaut : seules les entités listées dans les options (`entities`) sont pilotables, et `entity_id` est obligatoire | `webhook.py` |
 | **Événement Bus Home Assistant (`EVENT_BUTTON_PRESSED`)** | `"smart_remote_button_pressed"` | `const.py` / `webhook.py` |
 
 ### 4.2. Convention de Nommage des Classes Python (`SmartRemote*`)
@@ -160,7 +161,7 @@ Pour éviter toute ambiguïté et maintenir une cohérence totale avec le domain
 | **Injecteur Lua** | `SmartRemoteLuaInjector` | `SevenhugsLuaInjector` |
 
 ### 4.3. Contrat du Payload Webhook Entrant
-Lorsqu'un utilisateur appuie sur un bouton généré sur l'écran tactile de la télécommande, celle-ci émet une requête HTTP `POST` (ou `PUT`) vers `http://<HA_IP>:8123/api/webhook/smart_remote_{entry_id}` :
+Lorsqu'un utilisateur appuie sur un bouton généré sur l'écran tactile de la télécommande, celle-ci émet une requête HTTP `POST` (ou `PUT`) vers `http://<HA_IP>:8123/api/webhook/smart_remote_{entry_id}_{secret}` :
 
 ```json
 {

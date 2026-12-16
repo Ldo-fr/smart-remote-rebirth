@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import sys
+from typing import Any
 import uuid
 
 # Assure la disponibilité des dépendances vendorisées dans .pylib si présent

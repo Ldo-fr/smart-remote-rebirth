@@ -119,8 +119,33 @@ class TestSevenhugsWebhook(unittest.IsolatedAsyncioTestCase):
                 CONF_SERIAL_NUMBER: "a06fe048b48b",
                 CONF_REMOTE_ID: self.remote_id,
             },
+            # Refus par défaut : seules les entités exposées sont pilotables via le webhook
+            options={CONF_ENTITIES: [
+                "automation.cinema",
+                "light.autorisee",
+                "light.broken_lamp",
+                "light.bureau",
+                "light.couloir",
+                "light.cuisine",
+                "light.desk",
+                "light.salon",
+                "light.salon_plafonnier",
+                "light.spot_1",
+                "light.spot_2",
+                "light.spot_3",
+                "light.toggle",
+                "media_player.tv_salon",
+                "scene.ambiance_cinema",
+                "switch.autorise",
+                "switch.lamp",
+                "switch.lampe",
+                "switch.plug",
+                "switch.prise_machine_a_cafe",
+                "switch.prise_salon",
+            ]},
             unique_id="a06fe048b48b",
         )
+        self.hass.config_entries.async_add(self.entry)
         self.coordinator = MagicMock()
         self.coordinator.entry = self.entry
         self.coordinator.async_handle_wake_up = AsyncMock()
@@ -317,8 +342,31 @@ class TestSevenhugsWebhook(unittest.IsolatedAsyncioTestCase):
         call = self.hass.services.calls[0]
         self.assertEqual(call["service_data"]["entity_id"], ["light.spot_1", "light.spot_2", "light.spot_3"])
 
-    async def test_dispatch_without_entity_id(self) -> None:
-        """Vérifie qu'une commande autorisée sans entity_id (lorsque CONF_ENTITIES n'est pas restreint) est acceptée."""
+    async def test_secret_webhook_id_format_and_resolution(self) -> None:
+        """Vérifie que l'identifiant secret est non devinable, persisté et résolu vers la bonne entrée."""
+        from custom_components.smart_remote_rebirth.webhook import (
+            _entry_id_from_webhook_id,
+            async_build_secret_webhook_id,
+            async_get_webhook_id,
+        )
+
+        secret_id_1 = async_build_secret_webhook_id(self.entry_id)
+        secret_id_2 = async_build_secret_webhook_id(self.entry_id)
+        self.assertNotEqual(secret_id_1, secret_id_2)
+        self.assertTrue(secret_id_1.startswith(f"smart_remote_{self.entry_id}_"))
+        self.assertEqual(len(secret_id_1), len(f"smart_remote_{self.entry_id}_") + 64)
+
+        # Résolution de l'entry_id pour l'ancien et le nouveau format
+        self.assertEqual(_entry_id_from_webhook_id(secret_id_1), self.entry_id)
+        self.assertEqual(_entry_id_from_webhook_id(f"smart_remote_{self.entry_id}"), self.entry_id)
+
+        # L'identifiant persisté dans entry.data est prioritaire sur l'ancien format
+        self.assertEqual(async_get_webhook_id(self.entry), f"smart_remote_{self.entry_id}")
+        self.entry.data = {**self.entry.data, "webhook_id": secret_id_1}
+        self.assertEqual(async_get_webhook_id(self.entry), secret_id_1)
+
+    async def test_dispatch_without_entity_id_is_rejected(self) -> None:
+        """Vérifie qu'une commande sans entity_id est refusée (elle ciblerait toutes les entités du domaine)."""
         payload = {
             "domain": "light",
             "action": "turn_off",
@@ -326,11 +374,19 @@ class TestSevenhugsWebhook(unittest.IsolatedAsyncioTestCase):
         req = MockRequest(json_data=payload)
         resp = await async_handle_webhook(self.hass, self.expected_webhook_id, req)
 
-        self.assertEqual(resp.status, 200)
-        call = self.hass.services.calls[0]
-        self.assertEqual(call["domain"], "light")
-        self.assertEqual(call["service"], "turn_off")
-        self.assertEqual(call["service_data"], {})
+        self.assertEqual(resp.status, 403)
+        self.assertEqual(self.hass.services.calls, [])
+
+    async def test_dispatch_rejected_when_no_entity_is_exposed(self) -> None:
+        """Vérifie le refus par défaut lorsqu'aucune entité n'est exposée pour la télécommande."""
+        self.entry.options = {}
+        payload = {"domain": "light", "action": "turn_on", "entity_id": "light.salon"}
+        req = MockRequest(json_data=payload)
+        resp = await async_handle_webhook(self.hass, self.expected_webhook_id, req)
+
+        self.assertEqual(resp.status, 403)
+        self.assertIn("no entity is exposed", resp.text)
+        self.assertEqual(self.hass.services.calls, [])
 
     # =========================================================================
     # 3. ÉMISSION SYSTÉMATIQUE SUR LE BUS D'ÉVÉNEMENTS
@@ -375,6 +431,7 @@ class TestSevenhugsWebhook(unittest.IsolatedAsyncioTestCase):
             "event": "button_press",
             "domain": "automation",
             "action": "trigger",
+            "entity_id": "automation.cinema",
             "button_name": "Cinema Button",
         }
         req = MockRequest(json_data=payload)

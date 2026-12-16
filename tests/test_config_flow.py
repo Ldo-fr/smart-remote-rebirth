@@ -94,6 +94,7 @@ from custom_components.smart_remote_rebirth.const import (
     MODEL_SR1A,
     MANUFACTURER,
 )
+from custom_components.smart_remote_rebirth.webhook import async_get_webhook_id
 
 
 @pytest.mark.asyncio
@@ -856,14 +857,21 @@ async def test_webhook_lifecycle_in_setup_and_unload() -> None:
                 CONF_REMOTE_PUBLIC_KEY: server.remote_pk.hex(),
                 CONF_SESSION_WRITE_KEY: "03" * 32,
                 CONF_SESSION_READ_KEY: "04" * 32,
+                # Nouvel appairage (cf. config flow) : pas de période de transition
+                "webhook_id": None,
             },
         )
 
-        expected_webhook_id = f"smart_remote_{entry.entry_id}"
-        assert expected_webhook_id not in getattr(hass.webhook, "_webhooks", {})
+        legacy_webhook_id = async_get_webhook_id(entry)
+        assert legacy_webhook_id not in getattr(hass.webhook, "_webhooks", {})
 
         setup_ok = await async_setup_entry(hass, entry)
         assert setup_ok is True
+        # Le setup attribue un identifiant secret, distinct de l'ancien format devinable
+        expected_webhook_id = async_get_webhook_id(entry)
+        assert expected_webhook_id != legacy_webhook_id
+        assert expected_webhook_id.startswith(f"{legacy_webhook_id}_")
+        assert legacy_webhook_id not in hass.webhook._webhooks
         assert expected_webhook_id in hass.webhook._webhooks
         wh_info = hass.webhook._webhooks[expected_webhook_id]
         assert wh_info.local_only is True

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import re
-from collections.abc import Mapping
 from typing import Any
 
 import aiohttp
-import voluptuous as vol
 from homeassistant import config_entries
+import voluptuous as vol
 
 try:
     from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -24,8 +24,7 @@ try:
 except ImportError:
     ha_section = None  # type: ignore[assignment]
 
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import selector
+from homeassistant.helpers import device_registry as dr, selector
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
@@ -54,6 +53,7 @@ from .const import (
     CONF_SESSION_WRITE_KEY,
     CONF_TIMEOUT,
     CONF_TRIGGER_RESYNC,
+    CONF_WEBHOOK_ID,
     CONF_WEBHOOK_SCREEN_NAME,
     DEFAULT_AUTO_SYNC_WEBHOOKS,
     DEFAULT_ENTITIES,
@@ -349,7 +349,9 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
                 return self.async_create_entry(
                     title=f"Smart Remote ({resolved_id})",
-                    data=entry_data,
+                    # Nouvelle entrée : aucun bouton n'a encore été poussé vers l'ancienne URL,
+                    # l'identifiant secret sera généré au premier setup sans période de transition.
+                    data={**entry_data, CONF_WEBHOOK_ID: None},
                     options={
                         CONF_ENTITIES: list(DEFAULT_ENTITIES),
                         CONF_POLLING_INTERVAL: DEFAULT_POLLING_INTERVAL,

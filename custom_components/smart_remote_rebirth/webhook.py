@@ -11,6 +11,8 @@ import asyncio
 from collections.abc import Mapping
 import inspect
 import logging
+import re
+import secrets
 from typing import Any
 
 from aiohttp import web
@@ -27,12 +29,13 @@ except ImportError:
 
 from .const import (
     CONF_ENTITIES,
+    CONF_LEGACY_WEBHOOK_PENDING,
     CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
+    CONF_WEBHOOK_ID,
     DEFAULT_EXPOSED_DOMAINS,
     DOMAIN,
     EVENT_BUTTON_PRESSED,
-    EVENT_SEVENHUGS_BUTTON_PRESSED,
     WEBHOOK_ID_PREFIX,
 )
 
@@ -105,6 +108,8 @@ FORBIDDEN_TARGET_OVERRIDE_KEYS: set[str] = {
 __all__ = [
     "ALLOWED_DOMAIN_ACTIONS",
     "ALLOWED_WEBHOOK_DOMAINS",
+    "async_build_secret_webhook_id",
+    "async_finalize_webhook_migration",
     "async_generate_webhook_url",
     "async_get_webhook_id",
     "async_handle_webhook",
@@ -185,13 +190,52 @@ def validate_webhook_payload(payload: Any) -> dict[str, Any]:
 # 2. IDENTIFIANTS ET URLS
 # ============================================================================
 
+# Jeton secret suffixé à l'identifiant du webhook (secrets.token_hex(32) = 64 caractères hexadécimaux)
+_SECRET_SUFFIX_RE = re.compile(r"_[0-9a-f]{64}$")
+
+
+def async_build_secret_webhook_id(entry_id: str) -> str:
+    """Construit un nouvel identifiant de webhook non devinable pour une ConfigEntry.
+
+    Format : ``smart_remote_<entry_id>_<jeton>``. L'entry_id permet de retrouver la
+    ConfigEntry ; le jeton aléatoire (256 bits) rend l'URL impossible à deviner, l'entry_id
+    seul n'étant pas un secret (visible dans l'interface, les logs et le trafic réseau).
+    """
+    return f"{WEBHOOK_ID_PREFIX}{entry_id}_{secrets.token_hex(32)}"
+
+
 def async_get_webhook_id(entry_or_id: ConfigEntry | str) -> str:
-    """Retourne l'identifiant normalisé du webhook pour une ConfigEntry ou un identifiant."""
+    """Retourne l'identifiant du webhook pour une ConfigEntry ou un identifiant.
+
+    Pour une ConfigEntry, l'identifiant secret persisté dans ``entry.data`` est prioritaire ;
+    à défaut (entrée antérieure à la migration), l'ancien format ``smart_remote_<entry_id>`` est utilisé.
+    """
     if isinstance(entry_or_id, str):
         if entry_or_id.startswith(WEBHOOK_ID_PREFIX):
             return entry_or_id
         return f"{WEBHOOK_ID_PREFIX}{entry_or_id}"
+    data = getattr(entry_or_id, "data", None)
+    if isinstance(data, Mapping):
+        stored = data.get(CONF_WEBHOOK_ID)
+        if isinstance(stored, str) and stored.startswith(WEBHOOK_ID_PREFIX):
+            return stored
     return f"{WEBHOOK_ID_PREFIX}{entry_or_id.entry_id}"
+
+
+def async_get_legacy_webhook_id(entry: ConfigEntry) -> str:
+    """Retourne l'ancien identifiant devinable ``smart_remote_<entry_id>`` d'une ConfigEntry."""
+    return f"{WEBHOOK_ID_PREFIX}{entry.entry_id}"
+
+
+def _is_legacy_webhook_pending(entry: Any) -> bool:
+    """Indique si l'ancien webhook doit rester actif pendant la transition vers l'URL secrète."""
+    data = getattr(entry, "data", None)
+    return isinstance(data, Mapping) and data.get(CONF_LEGACY_WEBHOOK_PENDING) is True
+
+
+def _entry_id_from_webhook_id(webhook_id: str) -> str:
+    """Extrait l'entry_id d'un identifiant de webhook (ancien ou nouveau format)."""
+    return _SECRET_SUFFIX_RE.sub("", webhook_id.removeprefix(WEBHOOK_ID_PREFIX))
 
 
 def async_generate_webhook_url(hass: HomeAssistant, entry_or_id: ConfigEntry | str) -> str:
@@ -222,12 +266,15 @@ def async_register_webhook(hass: HomeAssistant, entry: ConfigEntry) -> str:
     - allowed_methods=["POST", "PUT"] : Restreint les méthodes HTTP acceptées.
     """
     webhook_id = async_get_webhook_id(entry)
+    legacy_id = async_get_legacy_webhook_id(entry)
+    register_legacy = _is_legacy_webhook_pending(entry) and legacy_id != webhook_id
 
     # Désenregistrement préventif idempotent pour éviter toute collision lors d'un rechargement
-    try:
-        webhook.async_unregister(hass, webhook_id)
-    except Exception:
-        pass
+    for wh_id in (webhook_id, legacy_id):
+        try:
+            webhook.async_unregister(hass, wh_id)
+        except Exception:
+            pass
 
     title = getattr(entry, "title", None) or (
         entry.data.get(CONF_SERIAL_NUMBER, entry.entry_id)
@@ -244,6 +291,23 @@ def async_register_webhook(hass: HomeAssistant, entry: ConfigEntry) -> str:
         allowed_methods=["POST", "PUT"],
         local_only=True,
     )
+
+    # Transition : l'ancienne URL reste servie (mêmes contrôles d'autorisation) tant que les boutons
+    # de la télécommande n'ont pas été re-provisionnés, par exemple si elle était en veille au démarrage.
+    if register_legacy:
+        webhook.async_register(
+            hass=hass,
+            domain=DOMAIN,
+            name=f"{webhook_name} (transition)",
+            webhook_id=legacy_id,
+            handler=async_handle_webhook,
+            allowed_methods=["POST", "PUT"],
+            local_only=True,
+        )
+        _LOGGER.info(
+            "Ancien webhook %s maintenu jusqu'à la prochaine synchronisation réussie de la télécommande",
+            legacy_id,
+        )
 
     # Mémorisation optionnelle dans runtime_data si déjà initialisé
     runtime_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
@@ -262,16 +326,56 @@ def async_register_webhook(hass: HomeAssistant, entry: ConfigEntry) -> str:
 
 def async_unregister_webhook(hass: HomeAssistant, entry_or_id: ConfigEntry | str) -> None:
     """Désenregistre proprement le webhook d'une ConfigEntry avec tolérance d'erreur."""
-    webhook_id = async_get_webhook_id(entry_or_id)
-    try:
-        webhook.async_unregister(hass, webhook_id)
-        _LOGGER.info("Webhook local Sevenhugs désenregistré avec succès (id=%s)", webhook_id)
-    except Exception as err:
-        _LOGGER.debug(
-            "Erreur non critique lors du désenregistrement du webhook %s: %s",
-            webhook_id,
-            err,
-        )
+    webhook_ids = [async_get_webhook_id(entry_or_id)]
+    if not isinstance(entry_or_id, str):
+        legacy_id = async_get_legacy_webhook_id(entry_or_id)
+        if legacy_id not in webhook_ids:
+            webhook_ids.append(legacy_id)
+
+    for webhook_id in webhook_ids:
+        try:
+            webhook.async_unregister(hass, webhook_id)
+            _LOGGER.info("Webhook local Sevenhugs désenregistré avec succès (id=%s)", webhook_id)
+        except Exception as err:
+            _LOGGER.debug(
+                "Erreur non critique lors du désenregistrement du webhook %s: %s",
+                webhook_id,
+                err,
+            )
+
+
+def async_finalize_webhook_migration(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Clôt la transition vers l'URL secrète après une synchronisation réussie des boutons.
+
+    Désenregistre l'ancien webhook devinable et efface l'indicateur persistant. Retourne True
+    si une transition était en cours.
+    """
+    if not _is_legacy_webhook_pending(entry):
+        return False
+
+    legacy_id = async_get_legacy_webhook_id(entry)
+    if legacy_id != async_get_webhook_id(entry):
+        try:
+            webhook.async_unregister(hass, legacy_id)
+        except Exception as err:
+            _LOGGER.debug("Désenregistrement de l'ancien webhook %s ignoré : %s", legacy_id, err)
+
+    new_data = {k: v for k, v in entry.data.items() if k != CONF_LEGACY_WEBHOOK_PENDING}
+    config_entries = getattr(hass, "config_entries", None)
+    if config_entries is not None and hasattr(config_entries, "async_update_entry"):
+        # Mise à jour de entry.data uniquement : l'écouteur d'options ne doit pas recharger l'intégration
+        runtime_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+        if isinstance(runtime_data, dict) and isinstance(runtime_data.get("_options_at_setup"), dict):
+            # Options du setup (et non actuelles) : un changement d'options concurrent recharge toujours
+            runtime_data["_skip_reload_if_options"] = runtime_data["_options_at_setup"]
+        config_entries.async_update_entry(entry, data=new_data)
+    else:
+        entry.data = new_data
+    _LOGGER.info(
+        "Boutons re-provisionnés avec l'URL secrète : ancien webhook %s définitivement retiré",
+        legacy_id,
+    )
+    return True
 
 
 def _extract_configured_entities(entry: Any) -> set[str] | None:
@@ -387,7 +491,7 @@ async def async_handle_webhook(
     entity_id = payload.get("entity_id")
 
     # 4. Résolution de l'entry_id, de la ConfigEntry et du coordinateur
-    entry_id = webhook_id.removeprefix(WEBHOOK_ID_PREFIX)
+    entry_id = _entry_id_from_webhook_id(webhook_id)
 
     remote_id = ""
     serial_number = ""
@@ -423,8 +527,20 @@ async def async_handle_webhook(
                 remote_id = remote_id or entry.data.get(CONF_REMOTE_ID, "")
                 serial_number = serial_number or entry.data.get(CONF_SERIAL_NUMBER, "")
 
-    # Validation de cohérence domaine/entity_id et contrôle de la liste d'entités configurées
+    # Validation de cohérence domaine/entity_id et contrôle de la liste d'entités configurées.
+    # Refus par défaut : sans entité explicitement exposée, aucune action n'est autorisée
+    # (l'injecteur ne pousse alors aucun bouton, aucun appel légitime n'est attendu).
     configured_entities = _extract_configured_entities(entry)
+    if configured_entities is None:
+        _LOGGER.warning(
+            "Rejet de sécurité sur le webhook %s : aucune entité n'est exposée pour cette télécommande",
+            webhook_id,
+        )
+        return web.Response(
+            status=403,
+            text="Forbidden: no entity is exposed for this remote",
+            content_type="text/plain",
+        )
     if entity_id is not None:
         target_list = [entity_id] if isinstance(entity_id, str) else list(entity_id)
         for target_ent in target_list:
@@ -441,7 +557,7 @@ async def async_handle_webhook(
                     text=f"Entity '{target_ent}' does not match domain '{domain}'",
                     content_type="text/plain",
                 )
-            if configured_entities is not None and norm_ent not in configured_entities:
+            if norm_ent not in configured_entities:
                 _LOGGER.warning(
                     "Rejet de sécurité sur le webhook %s : l'entité '%s' ne fait pas partie des entités exposées",
                     webhook_id,
@@ -452,8 +568,8 @@ async def async_handle_webhook(
                     text=f"Forbidden entity: '{target_ent}' is not exposed for this remote",
                     content_type="text/plain",
                 )
-    elif configured_entities is not None:
-        # Si l'utilisateur a restreint la télécommande à une liste d'entités, un appel sans entity_id est refusé
+    else:
+        # Un appel sans entity_id ciblerait toutes les entités du domaine : refusé
         _LOGGER.warning(
             "Rejet de sécurité sur le webhook %s : entity_id manquant alors qu'une liste d'entités est configurée",
             webhook_id,

@@ -7,8 +7,8 @@ de 3 échecs consécutifs, la mise en cache locale de télémétrie, et le réve
 from __future__ import annotations
 
 import asyncio
-import logging
 from datetime import timedelta
+import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -90,6 +90,9 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._cached_data: dict[str, Any] = {}
         self._consecutive_failures: int = 0
 
+        # Tâche de nouvelle tentative de synchronisation des boutons (une seule à la fois)
+        self._resync_task: asyncio.Task[Any] | None = None
+
     # =========================================================================
     # Cycle de mise à jour et résilience de veille
     # =========================================================================
@@ -133,9 +136,14 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "raw_settings": raw_data,
             }
 
-            # Réinitialisation du compteur de défaillances et mise à jour du cache
+            # Réinitialisation du compteur de défaillances et mise à jour du cache.
+            # Un succès après au moins un échec signifie que la télécommande vient de se réveiller :
+            # c'est le moment de retenter une synchronisation des boutons restée en échec.
+            recovered = self._consecutive_failures > 0
             self._consecutive_failures = 0
             self._cached_data.update(data)
+            if recovered:
+                self.async_schedule_pending_resync("reconnexion")
             return data
 
         except SmartRemoteAuthError as err:
@@ -185,11 +193,67 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             reason,
         )
         self._consecutive_failures = 0
+        # Un appui sur un bouton prouve que la télécommande est éveillée. Les réveils notifiés par
+        # l'injecteur lui-même (lua_sync*) suivent une synchronisation réussie : rien à retenter.
+        if not reason.startswith("lua_sync"):
+            self.async_schedule_pending_resync(reason)
         await self.async_request_refresh()
 
     async def async_wake_up(self, reason: str = "event") -> None:
         """Alias pour async_handle_wake_up."""
         await self.async_handle_wake_up(reason=reason)
+
+    # =========================================================================
+    # Nouvelle tentative de synchronisation des boutons
+    # =========================================================================
+
+    def _get_injector(self) -> Any | None:
+        """Retourne l'injecteur Lua de cette ConfigEntry, s'il est initialisé."""
+        domain_data = getattr(self.hass, "data", {}).get(DOMAIN, {})
+        runtime_data = domain_data.get(self.entry.entry_id) if isinstance(domain_data, dict) else None
+        if runtime_data is None:
+            return None
+        injector = getattr(runtime_data, "injector", None)
+        if injector is None and isinstance(runtime_data, dict):
+            injector = runtime_data.get("injector")
+        return injector
+
+    @property
+    def resync_pending(self) -> bool:
+        """True si une synchronisation des boutons a échoué et attend le prochain réveil."""
+        injector = self._get_injector()
+        return bool(getattr(injector, "pending_resync", False))
+
+    def async_schedule_pending_resync(self, reason: str) -> bool:
+        """Planifie une nouvelle tentative de synchronisation des boutons si une est en attente.
+
+        Une seule tentative à la fois ; en cas de nouvel échec, l'injecteur garde l'indicateur
+        et la tentative suivante n'aura lieu qu'au prochain réveil (pas de boucle de réessai).
+        Retourne True si une tentative a été planifiée.
+        """
+        if not self.resync_pending:
+            return False
+        if self._resync_task is not None and not self._resync_task.done():
+            return False
+        injector = self._get_injector()
+        _LOGGER.info(
+            "Télécommande %s réveillée (%s) : nouvelle tentative de synchronisation des boutons",
+            self.name,
+            reason,
+        )
+        self._resync_task = self.hass.async_create_task(injector.async_sync_entities())
+        return True
+
+    async def async_cancel_pending_resync(self) -> None:
+        """Annule une tentative de synchronisation en cours (déchargement de l'intégration)."""
+        task = self._resync_task
+        self._resync_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
     # =========================================================================
     # Propriétés exposées pour les entités (binary_sensor, button)

@@ -84,6 +84,7 @@ from custom_components.smart_remote_rebirth.const import (
     WEBHOOK_ID_PREFIX,
 )
 from custom_components.smart_remote_rebirth.webhook import (
+    async_build_secret_webhook_id,
     async_generate_webhook_url,
     async_get_webhook_id,
     async_register_webhook,
@@ -159,7 +160,7 @@ class TestAdversarialWebhookLifecycle(unittest.IsolatedAsyncioTestCase):
         entry = create_mock_entry("adv_wh_01", self.server)
         wh_id = async_register_webhook(self.hass, entry)
 
-        self.assertEqual(wh_id, f"smart_remote_{entry.entry_id}")
+        self.assertEqual(wh_id, async_get_webhook_id(entry))
         self.assertTrue(self.hass.webhook.has_webhook(wh_id))
 
         wh_info = self.hass.webhook.get_webhook(wh_id)
@@ -272,7 +273,7 @@ class TestAdversarialSetupRollback(unittest.IsolatedAsyncioTestCase):
             await async_setup_entry(self.hass, entry)
 
         # Vérification 1 : Webhook désenregistré
-        expected_wh = f"smart_remote_{entry.entry_id}"
+        expected_wh = async_get_webhook_id(entry)
         self.assertFalse(self.hass.webhook.has_webhook(expected_wh))
 
         # Vérification 2 : hass.data nettoyé
@@ -291,7 +292,7 @@ class TestAdversarialSetupRollback(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ConfigEntryNotReady):
             await async_setup_entry(self.hass, entry)
 
-        expected_wh = f"smart_remote_{entry.entry_id}"
+        expected_wh = async_get_webhook_id(entry)
         self.assertFalse(self.hass.webhook.has_webhook(expected_wh))
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
@@ -308,7 +309,7 @@ class TestAdversarialSetupRollback(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await async_setup_entry(self.hass, entry)
 
-        expected_wh = f"smart_remote_{entry.entry_id}"
+        expected_wh = async_get_webhook_id(entry)
         self.assertFalse(self.hass.webhook.has_webhook(expected_wh))
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
@@ -325,7 +326,7 @@ class TestAdversarialSetupRollback(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await async_setup_entry(self.hass, entry)
 
-        expected_wh = f"smart_remote_{entry.entry_id}"
+        expected_wh = async_get_webhook_id(entry)
         self.assertFalse(self.hass.webhook.has_webhook(expected_wh))
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
@@ -351,7 +352,7 @@ class TestAdversarialSetupRollback(unittest.IsolatedAsyncioTestCase):
                 await async_setup_entry(self.hass, entry)
 
             # Vérification état propre à chaque cycle
-            self.assertFalse(self.hass.webhook.has_webhook(f"smart_remote_{entry.entry_id}"))
+            self.assertFalse(self.hass.webhook.has_webhook(async_get_webhook_id(entry)))
             self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
             self.assertIsNone(entry.runtime_data)
 
@@ -396,7 +397,7 @@ class TestAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
 
         # Nettoyage final pour certifier que l'état post-concurrence peut être stabilisé
         await async_unload_entry(self.hass, entry)
-        self.assertFalse(self.hass.webhook.has_webhook(f"smart_remote_{entry.entry_id}"))
+        self.assertFalse(self.hass.webhook.has_webhook(async_get_webhook_id(entry)))
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
 
@@ -416,7 +417,7 @@ class TestAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(r, bool)
             self.assertTrue(r)
 
-        self.assertFalse(self.hass.webhook.has_webhook(f"smart_remote_{entry.entry_id}"))
+        self.assertFalse(self.hass.webhook.has_webhook(async_get_webhook_id(entry)))
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
 
@@ -455,7 +456,7 @@ class TestAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
                 pass
         await asyncio.sleep(0.02)
 
-        self.assertFalse(self.hass.webhook.has_webhook(f"smart_remote_{entry.entry_id}"))
+        self.assertFalse(self.hass.webhook.has_webhook(async_get_webhook_id(entry)))
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
 
@@ -468,7 +469,7 @@ class TestAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(setup_results, [True] * 5)
 
         for e in entries:
-            self.assertTrue(self.hass.webhook.has_webhook(f"smart_remote_{e.entry_id}"))
+            self.assertTrue(self.hass.webhook.has_webhook(async_get_webhook_id(e)))
             self.assertIn(e.entry_id, self.hass.data[DOMAIN])
             self.assertIsNotNone(e.runtime_data)
 
@@ -477,7 +478,7 @@ class TestAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(unload_results, [True] * 5)
 
         for e in entries:
-            self.assertFalse(self.hass.webhook.has_webhook(f"smart_remote_{e.entry_id}"))
+            self.assertFalse(self.hass.webhook.has_webhook(async_get_webhook_id(e)))
             self.assertNotIn(e.entry_id, self.hass.data.get(DOMAIN, {}))
             self.assertIsNone(e.runtime_data)
 
@@ -516,7 +517,7 @@ class TestAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
 
         # Vérification finale
-        self.assertFalse(self.hass.webhook.has_webhook(f"smart_remote_{entry.entry_id}"))
+        self.assertFalse(self.hass.webhook.has_webhook(async_get_webhook_id(entry)))
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
 
@@ -591,17 +592,25 @@ class TestAdversarialBackgroundSync(unittest.IsolatedAsyncioTestCase):
     async def test_sync_scheduling_matrix(self) -> None:
         """Vérifie la matrice de planification de synchronisation selon les options configurées."""
         test_cases = [
-            # (options, expected_scheduled)
-            ({CONF_AUTO_SYNC_WEBHOOKS: True, CONF_TRIGGER_RESYNC: False}, True),
-            ({CONF_AUTO_SYNC_WEBHOOKS: False, CONF_TRIGGER_RESYNC: True}, True),
-            ({CONF_AUTO_SYNC_WEBHOOKS: True, CONF_TRIGGER_RESYNC: True}, True),
-            ({CONF_AUTO_SYNC_WEBHOOKS: False, CONF_TRIGGER_RESYNC: False}, False),
-            ({}, DEFAULT_AUTO_SYNC_WEBHOOKS),  # Options par défaut
+            # (options, webhook_id déjà migré, expected_scheduled)
+            ({CONF_AUTO_SYNC_WEBHOOKS: True, CONF_TRIGGER_RESYNC: False}, True, True),
+            ({CONF_AUTO_SYNC_WEBHOOKS: False, CONF_TRIGGER_RESYNC: True}, True, True),
+            ({CONF_AUTO_SYNC_WEBHOOKS: True, CONF_TRIGGER_RESYNC: True}, True, True),
+            ({CONF_AUTO_SYNC_WEBHOOKS: False, CONF_TRIGGER_RESYNC: False}, True, False),
+            ({}, True, DEFAULT_AUTO_SYNC_WEBHOOKS),  # Options par défaut
+            # Migration vers un webhook secret : re-provisionnement forcé même sans auto_sync
+            ({CONF_AUTO_SYNC_WEBHOOKS: False, CONF_TRIGGER_RESYNC: False}, False, True),
+            # Transition encore ouverte (synchro précédente échouée) : nouvelle tentative au démarrage
+            ({CONF_AUTO_SYNC_WEBHOOKS: False, CONF_TRIGGER_RESYNC: False}, "pending", True),
         ]
 
-        for i, (opts, expected_scheduled) in enumerate(test_cases):
-            with self.subTest(case_index=i, options=opts, expected=expected_scheduled):
+        for i, (opts, already_migrated, expected_scheduled) in enumerate(test_cases):
+            with self.subTest(case_index=i, options=opts, migrated=already_migrated, expected=expected_scheduled):
                 entry = create_mock_entry(f"adv_matrix_{i}", self.server, options=opts)
+                if already_migrated:
+                    entry.data = {**entry.data, "webhook_id": async_build_secret_webhook_id(entry.entry_id)}
+                if already_migrated == "pending":
+                    entry.data = {**entry.data, "legacy_webhook_pending": True}
                 sync_called = False
 
                 async def spy_sync(*args: Any, **kwargs: Any) -> bool:

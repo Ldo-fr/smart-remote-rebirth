@@ -41,9 +41,9 @@ Intégration native **Home Assistant** (compatible HACS / Marketplace) et boîte
 | :--- | :---: | :--- |
 | **Appairage local graphique (Config Flow)** | ✅ Opérationnel | Découverte automatique mDNS (`_smart_remote._tcp.local.`), saisie du code PIN 8 chiffres dans l'UI Home Assistant, calcul SRP-6a non-bloquant. |
 | **État & Connectivité (Diagnostic)** | ✅ Opérationnel | Suivi de l'état de connexion (en ligne / en veille / déconnecté) via scrutation locale périodique et récupération des métadonnées matérielles (firmware, MAC, série). |
-| **Contrôle bidirectionnel (Webhooks locaux)** | ✅ Opérationnel | Réception sécurisée (`local_only=True`) des appuis touches sur l'écran tactile et déclenchement instantané des services HA (`light`, `switch`, `scene`, `media_player`, etc.). |
+| **Contrôle bidirectionnel (Webhooks locaux)** | ✅ Opérationnel | Réception sécurisée des appuis touches sur l'écran tactile (`local_only=True`, URL de webhook secrète, seules les entités exposées sont pilotables) et déclenchement instantané des services HA (`light`, `switch`, `scene`, `media_player`, etc.). |
 | **Événements d'automatisation** | ✅ Opérationnel | Émission systématique de l'événement `smart_remote_button_pressed` sur le bus d'événements Home Assistant. |
-| **Gestion de la veille (Deep Sleep)** | ✅ Opérationnel | Tolérance aux micro-coupures Wi-Fi lors de l'endormissement de la télécommande et reconnexion transparente lors de la reprise en main. |
+| **Gestion de la veille (Deep Sleep)** | ✅ Opérationnel | Tolérance aux micro-coupures Wi-Fi lors de l'endormissement de la télécommande et reconnexion transparente lors de la reprise en main ; une synchronisation des boutons échouée pendant la veille est retentée automatiquement au réveil. |
 | **Gestion des entités & Nettoyage (Options Flow)** | ✅ Opérationnel | Interface graphique pour sélectionner les entités HA à injecter et supprimer définitivement les anciens appareils/groupes de la télécommande. |
 | **Ordonnancement du carrousel & Renommage d'écrans** | ✅ Opérationnel | Réorganisation des écrans du carrousel, renommage/masquage et épinglage de l'écran Home Assistant en 1ère position via l'UI ou `smart_remote_rebirth.set_carousel_order`. |
 | **Éditeur de grilles tactiles Custom UI (`6x12`)** | ✅ Opérationnel | Accès 1-clic par appareil dans **⚙️ Configurer** (et services `set_custom_ui_layout` / `restore_custom_ui_layout`) pour personnaliser la grille `6x12` (`volume_channel`, `navigation`, `numpad`, boutons `2x2`, appui long, pagination automatique). |
@@ -97,6 +97,11 @@ Une fois l'intégration installée et Home Assistant redémarré :
 
 > [!TIP]
 > Une fois appairée, les clés cryptographiques de session sont conservées de manière sécurisée dans Home Assistant. Vous n'aurez **plus jamais besoin de ressaisir de code PIN**, même après un redémarrage de votre serveur ou de la télécommande.
+
+> [!IMPORTANT]
+> **Sécurité du webhook.** Les boutons de la télécommande appellent Home Assistant via une URL de webhook contenant un secret aléatoire, et seules les entités exposées dans **⚙️ Configurer** peuvent être pilotées par ce biais. Sans entité exposée, tous les appels sont refusés.
+>
+> **Mise à jour depuis la 0.9.x ou antérieure :** au premier démarrage après la mise à jour, l'intégration génère cette URL secrète et renvoie les boutons vers la télécommande. Si elle est en veille à ce moment-là, l'ancienne URL continue de fonctionner (avec les mêmes contrôles) jusqu'à ce que les boutons soient renvoyés avec succès. L'intégration réessaie automatiquement dès que la télécommande se réveille (prise en main, ou appui sur l'un de ses boutons) et à chaque démarrage de Home Assistant ; pour réessayer tout de suite, appuyez sur le bouton **Forcer la synchronisation**.
 
 ---
 

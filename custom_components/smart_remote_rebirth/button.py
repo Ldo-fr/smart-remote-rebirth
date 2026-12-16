@@ -113,7 +113,12 @@ class SmartRemoteForceSyncButton(SmartRemoteBaseEntity, ButtonEntity):
         super().__init__(coordinator, entry, "force_sync")
 
     async def async_press(self) -> None:
-        """Exécute une mise à jour immédiate des données de la télécommande."""
+        """Rafraîchit la télémétrie et renvoie les boutons si une synchronisation précédente a échoué.
+
+        Les boutons ne sont renvoyés que si une synchronisation est en attente : un renvoi supprime et
+        recrée tous les boutons webhook de la télécommande (plusieurs étapes Lua par entité), inutile
+        quand ils sont déjà à jour.
+        """
         _LOGGER.debug("Demande de synchronisation forcée pour %s", self.entity_id or self.name)
         try:
             await self.coordinator.async_request_refresh()
@@ -126,6 +131,17 @@ class SmartRemoteForceSyncButton(SmartRemoteBaseEntity, ButtonEntity):
             raise HomeAssistantError(
                 f"Échec de la synchronisation forcée Smart Remote : {err}"
             ) from err
+
+        if getattr(self.coordinator, "resync_pending", False) is not True:
+            return
+
+        injector = self.coordinator._get_injector()
+        _LOGGER.info("Synchronisation forcée : renvoi des boutons vers %s", self.entity_id or self.name)
+        if not await injector.async_sync_entities():
+            raise HomeAssistantError(
+                "Échec du renvoi des boutons vers la Smart Remote : la télécommande est peut-être en veille, "
+                "réveillez-la puis réessayez"
+            )
 
 
 class SmartRemotePingButton(SmartRemoteBaseEntity, ButtonEntity):
