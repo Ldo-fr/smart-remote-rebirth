@@ -93,6 +93,19 @@ API_NONCE = b"\x00\x00\x00\x00HuMiThFr"  # 4 octets nuls + "HuMiThFr"
 ```
 Il n'y a **aucun** découpage par blocs de 1024 octets ni préfixe de longueur de 2 octets (contrairement au HAP d'Apple) : le corps HTTP contient directement `ciphertext || poly1305_tag_16_bytes`.
 
+### 2.5. Limite de sécurité connue : nonce fixe (imposé par le firmware)
+Le nonce `HuMiThFr` est **le même pour tous les messages** chiffrés avec une même paire de clés de session. Or `ChaCha20-Poly1305` exige un nonce unique par message et par clé. Ce n'est pas un choix de l'intégration : le firmware `v0.76.4` n'accepte que ce nonce, et l'intégration ne peut pas le changer.
+
+**Conséquences pour un attaquant qui capture le trafic Wi-Fi local** entre Home Assistant et la télécommande :
+- **Confidentialité affaiblie :** deux messages chiffrés avec la même clé utilisent le même flux de chiffrement. Le XOR de deux messages capturés révèle le XOR de leurs contenus en clair, exploitable car ces contenus sont des JSON très prévisibles.
+- **Intégrité affaiblie :** la clé Poly1305 à usage unique est elle aussi réutilisée. Avec deux messages capturés sous la même clé, un attaquant peut en principe forger un message accepté comme authentique.
+
+**Atténuation dans l'intégration :** `AsyncSmartRemoteClient` renouvelle les clés de session par un nouveau `Pair-Verify` toutes les `MAX_REQUESTS_PER_SESSION_KEY` requêtes (50), ainsi qu'à chaque reconnexion. Cela limite le nombre de messages chiffrés sous une même clé, sans supprimer la réutilisation du nonce.
+
+**Ce qui n'est pas affecté :** le jumelage (`/pair-setup`) et l'ouverture de session (`/pair-verify`) utilisent des nonces distincts par étape et des clés éphémères. La clé privée Ed25519 du contrôleur et le code PIN ne sont pas exposés.
+
+En pratique, le risque suppose un attaquant déjà présent sur le réseau local et capable d'en capturer le trafic. Isoler la télécommande sur un réseau ou un VLAN dédié aux objets connectés le réduit.
+
 ---
 
 ## 3. Cartographie complète de l'API REST chiffrée (`/api/*`)

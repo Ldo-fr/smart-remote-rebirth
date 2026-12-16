@@ -7,7 +7,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom%20Repository-orange.svg)](https://hacs.xyz/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.1%2B%20%7C%202026.11%2B-blue.svg)](https://www.home-assistant.io/)
 [![Version](https://img.shields.io/github/v/release/Ldo-fr/smart-remote-rebirth?include_prereleases&color=yellow&label=version)](https://github.com/Ldo-fr/smart-remote-rebirth/releases)
-[![Build & Tests](https://img.shields.io/badge/tests-379%20passed%20(100%25)-brightgreen.svg)]()
+[![CI](https://github.com/Ldo-fr/smart-remote-rebirth/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ldo-fr/smart-remote-rebirth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Native **Home Assistant** integration (compatible with HACS / Marketplace) and local reverse-engineering toolkit for the **Sevenhugs Smart Remote** universal remote control (model `SR1A`, FCC ID `2AEVC-SR1A`).
@@ -19,7 +19,7 @@ Native **Home Assistant** integration (compatible with HACS / Marketplace) and l
 > **This software is a preliminary work-in-progress provided for testing and community research purposes.**
 > - **Not intended for production:** Instabilities, temporary disconnects, or structure adjustments may occur across updates. Do not rely on this integration for critical alarm or security systems.
 > - **Independent reverse-engineering:** This project is neither affiliated with nor endorsed by Sevenhugs Inc. / SAS (whose cloud servers were permanently decommissioned in May 2022).
-> - **100% local, no cloud required:** All communications take place strictly **locally over your Wi-Fi network** (SRP-6a, Ed25519, ChaCha20-Poly1305 encryption).
+> - **100% local, no cloud required:** All communications take place strictly **locally over your Wi-Fi network** (SRP-6a, Ed25519, ChaCha20-Poly1305 encryption). The remote's firmware imposes a fixed encryption nonce, a known weakness against an attacker on your local network: see [`docs/PROTOCOL_AND_API.md` § 2.5](docs/PROTOCOL_AND_API.md).
 
 > [!NOTE]
 > ### 🎯 Project Scope & Purpose

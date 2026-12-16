@@ -17,7 +17,6 @@ select = [
 ]
 ignore = [
     "E501", # line too long
-    "E402", # module level import not at top of file (needed for local .pylib fallback)
 ]
 
 [tool.ruff.lint.isort]

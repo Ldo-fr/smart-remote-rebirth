@@ -7,7 +7,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom%20Repository-orange.svg)](https://hacs.xyz/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.1%2B%20%7C%202026.11%2B-blue.svg)](https://www.home-assistant.io/)
 [![Version](https://img.shields.io/github/v/release/Ldo-fr/smart-remote-rebirth?include_prereleases&color=yellow&label=version)](https://github.com/Ldo-fr/smart-remote-rebirth/releases)
-[![Build & Tests](https://img.shields.io/badge/tests-379%20passed%20(100%25)-brightgreen.svg)]()
+[![CI](https://github.com/Ldo-fr/smart-remote-rebirth/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ldo-fr/smart-remote-rebirth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Intégration native **Home Assistant** (compatible HACS / Marketplace) et boîte à outils locale pour la télécommande universelle **Sevenhugs Smart Remote** (modèle `SR1A`, FCC ID `2AEVC-SR1A`).
@@ -19,7 +19,7 @@ Intégration native **Home Assistant** (compatible HACS / Marketplace) et boîte
 > **Ce logiciel est une version de travail préliminaire fournie à des fins de test et de recherche communautaire.**
 > - **Non destiné à la production :** Des instabilités, déconnexions ou changements de structure peuvent survenir au fil des mises à jour. Ne comptez pas sur cette intégration pour des systèmes d'alarme ou de sécurité critiques.
 > - **Rétro-ingénierie indépendante :** Ce projet n'est ni affilié, ni soutenu par la société Sevenhugs (dont les serveurs cloud ont été définitivement arrêtés en mai 2022).
-> - **Aucun cloud requis :** Toutes les communications s'effectuent à **100 % en local** sur votre réseau Wi-Fi (chiffrement SRP-6a, Ed25519, ChaCha20-Poly1305).
+> - **Aucun cloud requis :** Toutes les communications s'effectuent à **100 % en local** sur votre réseau Wi-Fi (chiffrement SRP-6a, Ed25519, ChaCha20-Poly1305). Le firmware de la télécommande impose un nonce de chiffrement fixe, une faiblesse connue face à un attaquant présent sur votre réseau local : voir [`docs/PROTOCOL_AND_API.md` § 2.5](docs/PROTOCOL_AND_API.md).
 
 > [!NOTE]
 > ### 🎯 Périmètre & Objectif du projet
