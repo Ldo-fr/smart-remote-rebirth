@@ -10,6 +10,7 @@ import pytest
 
 from custom_components.smart_remote_rebirth.const import DOMAIN
 from tests.mock_remote import MockSmartRemoteServer
+from tests_ha.conftest import PIN, async_start_pairing
 
 
 def _pair_session(hass: HomeAssistant, flow_id: str):
@@ -17,32 +18,14 @@ def _pair_session(hass: HomeAssistant, flow_id: str):
     return hass.config_entries.flow._progress[flow_id]._pair_session  # noqa: SLF001
 
 
-async def _start_pairing(hass: HomeAssistant, remote: MockSmartRemoteServer) -> dict:
-    """Saisit l'hôte puis lance l'appairage ; retourne le formulaire de saisie du PIN."""
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: remote.host, CONF_PORT: remote.port}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "pair_init"
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "pair_pin"
-    return result
-
-
 async def test_user_flow_pairs_and_creates_entry(
     hass: HomeAssistant, remote: MockSmartRemoteServer, caplog: pytest.LogCaptureFixture
 ) -> None:
-    result = await _start_pairing(hass, remote)
+    result = await async_start_pairing(hass, remote)
     pair_session = _pair_session(hass, result["flow_id"])
     assert pair_session is not None and not pair_session.closed
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pin": "12345678"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pin": PIN})
     await hass.async_block_till_done()
 
     assert pair_session.closed
@@ -60,7 +43,7 @@ async def test_user_flow_pairs_and_creates_entry(
 
 
 async def test_wrong_pin_shows_error_and_keeps_form(hass: HomeAssistant, remote: MockSmartRemoteServer) -> None:
-    result = await _start_pairing(hass, remote)
+    result = await async_start_pairing(hass, remote)
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pin": "87654321"})
 
@@ -73,7 +56,7 @@ async def test_wrong_pin_shows_error_and_keeps_form(hass: HomeAssistant, remote:
 async def test_abandoned_pairing_closes_its_http_session(
     hass: HomeAssistant, remote: MockSmartRemoteServer
 ) -> None:
-    result = await _start_pairing(hass, remote)
+    result = await async_start_pairing(hass, remote)
     pair_session = _pair_session(hass, result["flow_id"])
 
     # L'utilisateur ferme la boîte de dialogue au moment de saisir le PIN

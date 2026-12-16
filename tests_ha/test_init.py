@@ -1,0 +1,46 @@
+"""Installation, rechargement et désinstallation de l'intégration dans un vrai Home Assistant."""
+
+from __future__ import annotations
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from custom_components.smart_remote_rebirth.const import DOMAIN
+from tests.mock_remote import MockSmartRemoteServer
+
+
+async def test_setup_registers_device_and_entities(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), loaded_entry.entry_id)
+    assert len(devices) == 1
+    device = devices[0]
+    assert (DOMAIN, remote.serial_number) in device.identifiers
+
+    entities = er.async_entries_for_config_entry(er.async_get(hass), loaded_entry.entry_id)
+    platforms = {entity.domain for entity in entities}
+    assert platforms == {"binary_sensor", "button"}
+    assert all(entity.device_id == device.id for entity in entities)
+
+    connectivity = next(e for e in entities if e.domain == "binary_sensor")
+    assert hass.states.get(connectivity.entity_id).state == "on"
+
+
+async def test_reload_keeps_entry_loaded(hass: HomeAssistant, loaded_entry: ConfigEntry) -> None:
+    assert await hass.config_entries.async_reload(loaded_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert loaded_entry.state is ConfigEntryState.LOADED
+
+
+async def test_unreachable_remote_at_startup_retries_setup(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    assert await hass.config_entries.async_unload(loaded_entry.entry_id)
+    await remote.stop()
+
+    await hass.config_entries.async_setup(loaded_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert loaded_entry.state is ConfigEntryState.SETUP_RETRY
