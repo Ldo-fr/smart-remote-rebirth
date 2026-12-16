@@ -123,6 +123,7 @@ Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Re
      - `smart_remote_rebirth.set_carousel_order`
      - `smart_remote_rebirth.set_custom_ui_layout`
      - `smart_remote_rebirth.restore_custom_ui_layout`
+   - Avec plusieurs Smart Remote, ces actions exigent le champ `entry_id` (le sélecteur **Smart Remote**) pour choisir la télécommande ciblée.
 
 ---
 

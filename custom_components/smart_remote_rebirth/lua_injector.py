@@ -44,11 +44,13 @@ try:
         CONF_PIN_HA_FIRST,
         CONF_REMOTE_ID,
         CONF_SERIAL_NUMBER,
+        CONF_TRIGGER_RESYNC,
         CONF_WEBHOOK_SCREEN_NAME,
         DEFAULT_PIN_HA_FIRST,
         DEFAULT_WEBHOOK_SCREEN_NAME,
         DOMAIN,
     )
+    from .entry_updates import async_clear_one_shot_options
     from .webhook import async_finalize_webhook_migration, async_generate_webhook_url
 except (ImportError, ValueError):
     from custom_components.smart_remote_rebirth.client import (
@@ -62,11 +64,13 @@ except (ImportError, ValueError):
         CONF_PIN_HA_FIRST,
         CONF_REMOTE_ID,
         CONF_SERIAL_NUMBER,
+        CONF_TRIGGER_RESYNC,
         CONF_WEBHOOK_SCREEN_NAME,
         DEFAULT_PIN_HA_FIRST,
         DEFAULT_WEBHOOK_SCREEN_NAME,
         DOMAIN,
     )
+    from custom_components.smart_remote_rebirth.entry_updates import async_clear_one_shot_options
     from custom_components.smart_remote_rebirth.webhook import (
         async_finalize_webhook_migration,
         async_generate_webhook_url,
@@ -474,11 +478,21 @@ class SmartRemoteLuaInjector:
             _LOGGER.debug("Mise à jour post-sync de carousel_order ignorée : %s", err)
 
     def _finalize_webhook_migration(self) -> None:
-        """Retire l'ancien webhook devinable une fois les boutons re-provisionnés avec l'URL secrète."""
+        """Après une synchronisation réussie : clôt la migration du webhook et efface la demande de resynchro.
+
+        L'option ``trigger_resync`` est une demande à usage unique : sans remise à zéro, elle relancerait
+        une synchronisation complète des boutons à chaque démarrage de Home Assistant.
+        """
         try:
             async_finalize_webhook_migration(self.hass, self.entry)
         except Exception as err:
             _LOGGER.debug("Clôture de la migration du webhook ignorée : %s", err)
+        try:
+            options = getattr(self.entry, "options", None)
+            if isinstance(options, Mapping) and options.get(CONF_TRIGGER_RESYNC) is True:
+                async_clear_one_shot_options(self.hass, self.entry, {CONF_TRIGGER_RESYNC: False})
+        except Exception as err:
+            _LOGGER.debug("Remise à zéro de trigger_resync ignorée : %s", err)
 
     def _notify_coordinator_wake_up(self, reason: str = "lua_sync") -> None:
         """Notifie le coordinateur d'un réveil confirmé suite à une synchronisation réussie."""

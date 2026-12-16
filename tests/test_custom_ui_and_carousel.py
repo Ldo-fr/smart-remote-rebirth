@@ -21,7 +21,8 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-     async_setup_entry,
+    async_setup,
+    async_setup_entry,
     async_unload_entry,
 )
 from custom_components.smart_remote_rebirth.config_flow import (
@@ -269,6 +270,8 @@ class TestJalonV06EndToEndIntegration(unittest.IsolatedAsyncioTestCase):
 
     async def test_services_set_carousel_order_and_custom_ui_6x12(self) -> None:
         """Vérifie l'exécution de bout en bout des 3 services HA du Jalon v0.6."""
+        # Les services sont enregistrés une seule fois par async_setup (comme au démarrage de HA)
+        await async_setup(self.hass, {})
         await async_setup_entry(self.hass, self.entry)
         sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
         if sync_task is not None:
