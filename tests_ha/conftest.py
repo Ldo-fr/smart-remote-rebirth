@@ -10,13 +10,21 @@ from collections.abc import AsyncIterator
 import os
 import sys
 
+from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 import pytest
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from custom_components.smart_remote_rebirth.const import DOMAIN  # noqa: E402
 from tests.mock_remote import MockSmartRemoteServer  # noqa: E402
+
+PIN = "12345678"
 
 
 @pytest.fixture(autouse=True)
@@ -34,3 +42,47 @@ async def remote(socket_enabled: None) -> AsyncIterator[MockSmartRemoteServer]:
     await server.start()
     yield server
     await server.stop()
+
+
+async def async_start_pairing(hass: HomeAssistant, remote: MockSmartRemoteServer) -> dict:
+    """Saisit l'hôte puis lance l'appairage ; retourne le formulaire de saisie du PIN."""
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: remote.host, CONF_PORT: remote.port}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pair_init"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pair_pin"
+    return result
+
+
+async def async_pair_remote(hass: HomeAssistant, remote: MockSmartRemoteServer) -> ConfigEntry:
+    """Appaire la télécommande par le vrai flux de configuration et attend la fin du setup."""
+    result = await async_start_pairing(hass, remote)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pin": PIN})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    return result["result"]
+
+
+async def async_set_options(hass: HomeAssistant, entry: ConfigEntry, **changes: object) -> None:
+    """Modifie les options de l'entrée (ce qui la recharge) et attend la fin du rechargement."""
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **changes})
+    await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def loaded_entry(hass: HomeAssistant, remote: MockSmartRemoteServer) -> AsyncIterator[ConfigEntry]:
+    """Télécommande appairée et intégration chargée ; déchargée en fin de test."""
+    entry = await async_pair_remote(hass, remote)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    yield entry
+    if entry.state is config_entries.ConfigEntryState.LOADED:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
