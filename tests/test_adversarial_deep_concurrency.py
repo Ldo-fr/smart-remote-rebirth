@@ -5,7 +5,8 @@ Rôles: critic, specialist
 
 Objectifs empiriques :
 1. Salve extrême de 100 requêtes concurrentes avec rupture de socket à mi-parcours :
-   - Vérification de l'anti-thundering herd (exactement 2 handshakes M1 pour 100 requêtes).
+   - Vérification de l'anti-thundering herd : exactement 3 handshakes M1 pour 100 requêtes
+     (initial + reconnexion après la coupure + rotation des clés au plafond de 50 requêtes).
    - 100% de succès applicatif et validation de 100 oracles de réponse distincts.
 2. Résistance aux annulations de coroutines (Task Cancellation) sous forte contention :
    - 50 coroutines lancées, 25 annulées brutalement en plein vol (asyncio.CancelledError).
@@ -18,7 +19,12 @@ Objectifs empiriques :
 4. Profilage haute endurance FD (1 000 requêtes réparties en 20 salves de 50 sous déconnexions aléatoires) :
    - Suivi strict de /proc/self/fd.
    - Tolérance zéro sur les fuites de sockets.
+   - 40 handshakes M1 : 1 initial + 1 reconnexion à la 1re salve, puis 2 par salve suivante
+     (reconnexion + rotation des clés, le compteur atteignant 50 à la fin de chaque salve).
 5. Concurrence mixte : entrelacement de GET, POST volumineux (32 KB SHA-256), async_push_webhooks et async_pair_verify() explicite sous rupture de socket.
+6. Plafond de requêtes par paire de clés (atténuation du nonce fixe du firmware) :
+   - Aucune paire de clés de session ne chiffre plus de MAX_REQUESTS_PER_SESSION_KEY requêtes,
+     même lorsque 200 requêtes sont lancées simultanément.
 """
 
 from __future__ import annotations
@@ -26,17 +32,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import logging
 import os
 import sys
 import time
 from typing import Any
+import unittest
 
-WORKSPACE_ROOT = "/web/smart-remote-rebirth"
-if WORKSPACE_ROOT not in sys.path:
-    sys.path.insert(0, WORKSPACE_ROOT)
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
-import tests.conftest
+import tests.ha_mock  # noqa: F401
 from tests.conftest import MockSmartRemoteServer, aiohttp
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
@@ -48,7 +54,6 @@ from custom_components.smart_remote_rebirth.client import (
 )
 from custom_components.smart_remote_rebirth.crypto import API_NONCE
 
-logging.basicConfig(level=logging.WARNING)
 
 
 def get_current_socket_fd_count() -> int:
@@ -193,7 +198,7 @@ def make_client_keys(server: MockSmartRemoteServer) -> dict[str, Any]:
 # 1. SALVE EXTRÊME : 100 REQUÊTES CONCURRENTES SOUS RUPTURE DE SOCKET
 # ==============================================================================
 
-async def test_extreme_burst_100_concurrent_requests() -> None:
+async def _scenario_extreme_burst_100_concurrent_requests() -> None:
     print("\n--- [TEST 1] Salve extrême de 100 requêtes concurrentes sous rupture de socket ---")
     server = DeepAdversarialServer(pair_setup_delay=0.005)
     await server.start()
@@ -242,13 +247,15 @@ async def test_extreme_burst_100_concurrent_requests() -> None:
 
         print(f"  Temps d'exécution: {elapsed:.3f}s pour 100 requêtes")
         print(f"  Succès: {len(successes)} / 100 | Erreurs: {len(exceptions)}")
-        print(f"  Handshakes M1 serveur: {server.m1_verify_count} (attendu: 2)")
-        print(f"  Génération de session client: {client.session_generation} (attendu: 2)")
+        print(f"  Handshakes M1 serveur: {server.m1_verify_count} (attendu: 3)")
+        print(f"  Génération de session client: {client.session_generation} (attendu: 3)")
 
         assert len(exceptions) == 0, f"Erreurs détectées: {exceptions}"
         assert len(successes) == 100
-        assert server.m1_verify_count == 2, f"Ruée de handshakes constatée: {server.m1_verify_count} au lieu de 2"
-        assert client.session_generation == 2
+        # 1 handshake initial (vérifié plus haut) + 1 reconnexion après la coupure + 1 rotation des clés :
+        # 100 requêtes dépassent le plafond de MAX_REQUESTS_PER_SESSION_KEY (50) requêtes par paire de clés.
+        assert server.m1_verify_count == 3, f"Ruée de handshakes constatée: {server.m1_verify_count} au lieu de 3"
+        assert client.session_generation == 3
 
         # Vérification des oracles
         for idx, (res, oracle) in enumerate(zip(results, expected_oracles)):
@@ -276,7 +283,7 @@ async def test_extreme_burst_100_concurrent_requests() -> None:
 # 2. CONTENTION DE VERROUS & IMMUNITÉ AUX DEADLOCKS (VERIFY_LOCK VS REQUEST_LOCK)
 # ==============================================================================
 
-async def test_lock_contention_and_deadlock_immunity() -> None:
+async def _scenario_lock_contention_and_deadlock_immunity() -> None:
     print("\n--- [TEST 2] Contention extrême de verrous (_verify_lock vs _request_lock) & Immunité Deadlock ---")
     server = DeepAdversarialServer(pair_setup_delay=0.005)
     await server.start()
@@ -339,7 +346,7 @@ async def test_lock_contention_and_deadlock_immunity() -> None:
 # 3. ÉCHEC TRANSITOIRE DE TRANSPORT LORS DU RE-HANDSHAKE (TRANSIENT BLIP)
 # ==============================================================================
 
-async def test_transient_handshake_failure_and_clean_recovery() -> None:
+async def _scenario_transient_handshake_failure_and_clean_recovery() -> None:
     print("\n--- [TEST 3] Panne de transport transitoire lors du handshake Pair-Verify M1 ---")
     server = DeepAdversarialServer(pair_setup_delay=0.005)
     await server.start()
@@ -386,7 +393,7 @@ async def test_transient_handshake_failure_and_clean_recovery() -> None:
 # 4. HAUTE ENDURANCE FD : 1 000 REQUÊTES EN 20 SALVES AVEC COUPURES ALÉATOIRES
 # ==============================================================================
 
-async def test_high_endurance_1000_requests_fd_leak() -> None:
+async def _scenario_high_endurance_1000_requests_fd_leak() -> None:
     print("\n--- [TEST 4] Haute endurance : 1 000 requêtes en 20 salves avec coupures aléatoires ---")
     server = DeepAdversarialServer(pair_setup_delay=0.002)
     await server.start()
@@ -431,7 +438,10 @@ async def test_high_endurance_1000_requests_fd_leak() -> None:
         delta = final_fd - baseline_fd
         print(f"  Bilan FD : Baseline={baseline_fd}, Final={final_fd}, Delta={delta:+d}")
         assert abs(delta) <= 1, f"Fuite de descripteur de socket détectée ! Delta={delta}"
-        assert server.m1_verify_count == 1 + total_salvos
+        # 1 handshake initial + 1 reconnexion à la 1re salve, puis 2 par salve suivante : la coupure
+        # programmée impose une reconnexion, et le compteur ayant atteint 50 à la fin de la salve
+        # précédente, une rotation des clés a lieu avant la 1re requête.
+        assert server.m1_verify_count == 2 + 2 * (total_salvos - 1), server.m1_verify_count
         print("  -> SUCCÈS : 1 000 requêtes exécutées avec 100% de succès et 0 fuite de descripteur FD.")
     finally:
         await client.close()
@@ -445,7 +455,7 @@ async def test_high_endurance_1000_requests_fd_leak() -> None:
 # 5. CONCURRENCE MIXTE : REQUÊTES, MANIFESTS, WEBHOOKS & APPEL DIRECT DE VERIFY
 # ==============================================================================
 
-async def test_mixed_workload_concurrency_under_disconnection() -> None:
+async def _scenario_mixed_workload_concurrency_under_disconnection() -> None:
     print("\n--- [TEST 5] Concurrence mixte : GET, POST 32KB, Webhooks et async_pair_verify() explicite ---")
     server = DeepAdversarialServer(pair_setup_delay=0.005)
     await server.start()
@@ -486,53 +496,73 @@ async def test_mixed_workload_concurrency_under_disconnection() -> None:
 
 
 # ==============================================================================
-# RUNNER GLOBAL
+# 6. PLAFOND DE REQUÊTES PAR PAIRE DE CLÉS SOUS FORTE CONCURRENCE
 # ==============================================================================
 
-async def main() -> int:
-    print("=" * 80)
-    print("BANC DE VALIDATION CONTRADICTOIRE APPROFONDIE (challenger_p1_6)")
-    print("Focus : Salve 100 coroutines, Annulation/Deadlocks, FD 1000 req & Charge Mixte")
-    print("=" * 80)
+async def _scenario_session_key_request_cap_under_concurrency() -> None:
+    print("\n--- [TEST 6] Plafond de requêtes par paire de clés sous 200 requêtes simultanées ---")
+    server = DeepAdversarialServer(pair_setup_delay=0.002)
+    await server.start()
 
-    tests = [
-        ("TEST 1: Salve extrême de 100 requêtes concurrentes", test_extreme_burst_100_concurrent_requests),
-        ("TEST 2: Contention verrous & Immunité Deadlock", test_lock_contention_and_deadlock_immunity),
-        ("TEST 3: Panne transitoire handshake & Rétablissement", test_transient_handshake_failure_and_clean_recovery),
-        ("TEST 4: Haute endurance FD (1 000 requêtes en 20 salves)", test_high_endurance_1000_requests_fd_leak),
-        ("TEST 5: Concurrence mixte (GET, POST 32KB, verify concurrent)", test_mixed_workload_concurrency_under_disconnection),
-    ]
+    keys = make_client_keys(server)
+    connector = aiohttp.TCPConnector(force_close=False, limit=1, limit_per_host=1, keepalive_timeout=60.0)
+    session = aiohttp.ClientSession(connector=connector)
+    client = AsyncSmartRemoteClient(host=f"{server.host}:{server.port}", session=session, keys=keys)
 
-    passed = 0
-    failed = 0
-    start_time = time.time()
+    # Génération de session (donc paire de clés) utilisée par chaque requête réellement chiffrée
+    requests_per_generation: dict[int, int] = {}
+    original_raw_request = client._raw_encrypted_request
 
-    for name, coro in tests:
-        t0 = time.time()
-        try:
-            await coro()
-            duration = time.time() - t0
-            print(f"[RÉSULTAT] {name} : PASS ({duration:.2f}s)")
-            passed += 1
-        except Exception as e:
-            import traceback
-            duration = time.time() - t0
-            print(f"[RÉSULTAT] {name} : FAIL ({duration:.2f}s)")
-            print(f"Erreur : {e}")
-            traceback.print_exc()
-            failed += 1
+    async def counting_raw_request(*args: Any, **kwargs: Any) -> Any:
+        generation = client.session_generation
+        requests_per_generation[generation] = requests_per_generation.get(generation, 0) + 1
+        return await original_raw_request(*args, **kwargs)
 
-    total_duration = time.time() - start_time
-    print("\n" + "=" * 80)
-    print(f"BILAN DES TESTS CONTRADICTOIRES : {passed} PASS, {failed} FAIL (Durée: {total_duration:.2f}s)")
-    if failed == 0:
-        print("VERDICT EMPIRIQUE : 100% PASS - SYSTÈME RÉSISTANT & SANS DÉFAILLANCE (APPROVE)")
-    else:
-        print("VERDICT EMPIRIQUE : DÉFAILLANCE DÉTECTÉE (REQUEST_CHANGES)")
-    print("=" * 80)
+    client._raw_encrypted_request = counting_raw_request  # type: ignore[method-assign]
+    cap = client.MAX_REQUESTS_PER_SESSION_KEY
 
-    return 0 if failed == 0 else 1
+    try:
+        await client.async_pair_verify()
+        results = await asyncio.gather(*[client.async_request("GET", "/api/settings") for _ in range(200)])
+        assert all(r.get("battery") == 95 for r in results)
+
+        print(f"  Requêtes par génération de clés : {requests_per_generation} (plafond : {cap})")
+        assert sum(requests_per_generation.values()) == 200
+        assert max(requests_per_generation.values()) <= cap, requests_per_generation
+        # 200 requêtes à 50 par paire de clés : 1 handshake initial + 3 rotations, sans ruée
+        assert server.m1_verify_count == 4, server.m1_verify_count
+        print("  -> SUCCÈS : plafond respecté pour chaque paire de clés, rotations sans ruée de handshakes.")
+    finally:
+        await client.close()
+        await session.close()
+        await server.stop()
+
+
+# ==============================================================================
+# EXÉCUTION SOUS UNITTEST
+# ==============================================================================
+
+class TestDeepAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
+    """Scénarios de concurrence extrême exécutés par ``python3 -m unittest discover tests``."""
+
+    async def test_extreme_burst_100_concurrent_requests(self) -> None:
+        await _scenario_extreme_burst_100_concurrent_requests()
+
+    async def test_lock_contention_and_deadlock_immunity(self) -> None:
+        await _scenario_lock_contention_and_deadlock_immunity()
+
+    async def test_transient_handshake_failure_and_clean_recovery(self) -> None:
+        await _scenario_transient_handshake_failure_and_clean_recovery()
+
+    async def test_high_endurance_1000_requests_fd_leak(self) -> None:
+        await _scenario_high_endurance_1000_requests_fd_leak()
+
+    async def test_mixed_workload_concurrency_under_disconnection(self) -> None:
+        await _scenario_mixed_workload_concurrency_under_disconnection()
+
+    async def test_session_key_request_cap_under_concurrency(self) -> None:
+        await _scenario_session_key_request_cap_under_concurrency()
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main()))
+    unittest.main()

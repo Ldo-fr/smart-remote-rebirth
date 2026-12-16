@@ -412,21 +412,21 @@ class AsyncSmartRemoteClient:
         path: str,
         json_data: dict | None = None,
     ) -> dict:
-        """Émet une requête chiffrée avec reconnexion et ré-authentification transparentes."""
-        if not self._is_verified:
-            await self.async_pair_verify()
-        elif self._requests_since_verify >= self.MAX_REQUESTS_PER_SESSION_KEY:
-            _LOGGER.debug(
-                "Rotation proactive des clés de session Pair-Verify après %d requêtes sur %s",
-                self._requests_since_verify,
-                self.host,
-            )
-            await self.async_pair_verify(force=True)
+        """Émet une requête chiffrée avec reconnexion et ré-authentification transparentes.
 
-        for attempt in range(2):
-            start_gen = self._session_generation
+        Chaque requête réserve une place sous ``MAX_REQUESTS_PER_SESSION_KEY`` avant d'être envoyée
+        (cf. ``_async_reserve_request_slot``) : le plafond de messages chiffrés par paire de clés,
+        qui atténue le nonce fixe du firmware, est respecté même pour des requêtes concurrentes.
+        """
+        failed_attempts = 0
+        while True:
+            reserved_gen = await self._async_reserve_request_slot()
             try:
                 async with self._request_lock:
+                    if self._session_generation != reserved_gen or not self._is_verified:
+                        # Clés renouvelées pendant l'attente du verrou : la place réservée appartenait
+                        # à l'ancienne paire de clés, il faut en réserver une sous la nouvelle.
+                        continue
                     return await self._raw_encrypted_request(method, path, json_data)
             except (
                 aiohttp.ClientConnectionError,
@@ -434,13 +434,36 @@ class AsyncSmartRemoteClient:
                 SevenhugsAuthError,
                 SevenhugsConnectionError,
             ) as err:
-                if attempt == 1:
+                if failed_attempts == 1:
                     _LOGGER.error("Échec persistant de la requête %s %s après tentative de reconnexion: %s", method, path, err)
                     raise
+                failed_attempts += 1
                 _LOGGER.info("Rupture de socket ou expiration de session sur %s. Reconnexion automatique...", path)
-                await self.async_pair_verify(from_generation=start_gen)
+                await self.async_pair_verify(from_generation=reserved_gen)
 
-        raise SevenhugsConnectionError(f"Requête {method} {path} a échoué")
+    async def _async_reserve_request_slot(self) -> int:
+        """Garantit une session valide ayant encore de la place, et y réserve une requête.
+
+        La vérification du compteur et sa réservation s'enchaînent sans ``await`` : elles sont
+        atomiques pour la boucle asyncio. Quand le plafond est atteint, une seule rotation de clés
+        a lieu (``from_generation`` dédoublonne les appels concurrents). Retourne la génération
+        de session sous laquelle la place a été réservée.
+        """
+        while True:
+            if not self._is_verified:
+                await self.async_pair_verify()
+                continue
+            generation = self._session_generation
+            if self._requests_since_verify >= self.MAX_REQUESTS_PER_SESSION_KEY:
+                _LOGGER.debug(
+                    "Rotation proactive des clés de session Pair-Verify après %d requêtes sur %s",
+                    self._requests_since_verify,
+                    self.host,
+                )
+                await self.async_pair_verify(from_generation=generation)
+                continue
+            self._requests_since_verify += 1
+            return generation
 
     async def _raw_encrypted_request(
         self,
@@ -500,7 +523,6 @@ class AsyncSmartRemoteClient:
 
                 try:
                     decrypted = decrypt_api_payload(self._session_read_key, resp_bytes)
-                    self._requests_since_verify += 1
                     return json.loads(decrypted.decode("utf-8"))
                 except InvalidTag as err:
                     _LOGGER.warning(
