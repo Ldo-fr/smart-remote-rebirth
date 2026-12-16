@@ -145,7 +145,7 @@ For developers and enthusiasts wishing to understand the architecture or interac
 
 - [**`docs/PRD.md`**](docs/PRD.md): **Product Requirements Document (Single Source of Truth)** — product vision, scope, 4-pillar repository structure, interface contracts (`smart_remote_*`), and roadmap (v0.5 $\rightarrow$ v1.0).
 - [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md): Full documented protocol specification (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, `/api/*` endpoints, and `/rom/webapp/resources/setup.lua` assistants).
-- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md): Multi-tier standalone test suite architecture and methodology.
+- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md): Test suites: tests against a real Home Assistant (`tests_ha/`) and the standalone suite (`tests/`).
 - [**`tools/pair_and_verify.py`**](tools/pair_and_verify.py): Standalone CLI script for initial pairing and cryptographic handshake.
 - [**`tools/pair_verify.py`**](tools/pair_verify.py): Quick encrypted session check and state dumps extractor.
 - [**`tools/sevenhugs_bridge.py`**](tools/sevenhugs_bridge.py): Local Web gateway and configuration studio.

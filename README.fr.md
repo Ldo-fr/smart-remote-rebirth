@@ -145,7 +145,7 @@ Pour les développeurs et passionnés souhaitant comprendre l'architecture ou ma
 
 - [**`docs/PRD.md`**](docs/PRD.md) : **Product Requirements Document (Source Unique de Vérité)** — vision produit, périmètre, architecture en 4 piliers, contrats d'interfaces (`smart_remote_*`) et feuille de route (v0.5 $\rightarrow$ v1.0).
 - [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md) : Spécification complète et documentée du protocole (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, endpoints `/api/*` et assistants Lua `/rom/webapp/resources/setup.lua`).
-- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md) : Architecture et méthodologie du banc d'essais multi-niveaux autonome.
+- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md) : Suites de tests : tests contre un vrai Home Assistant (`tests_ha/`) et suite autonome (`tests/`).
 - [**`tools/pair_and_verify.py`**](tools/pair_and_verify.py) : Script autonome de jumelage initial en ligne de commande.
 - [**`tools/pair_verify.py`**](tools/pair_verify.py) : Test rapide de session chiffrée et extraction des dumps d'état.
 - [**`tools/sevenhugs_bridge.py`**](tools/sevenhugs_bridge.py) : Passerelle et studio Web local de configuration.

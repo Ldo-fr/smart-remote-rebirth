@@ -108,7 +108,7 @@ smart-remote-rebirth/
 ├── docs/                                   # Pilier 2 : Documentation de référence
 │   ├── PRD.md                              # Ce document (Source Unique de Vérité produit & architecture)
 │   ├── PROTOCOL_AND_API.md                 # Spécification rétro-ingénierie du protocole et de l'API
-│   └── TEST_INFRA.md                       # Architecture et méthodologie du banc de test
+│   └── TEST_INFRA.md                       # Suites de tests (vrai HA et suite autonome)
 ├── tests/                                  # Pilier 3 : Suite de tests automatisés (100% exécutés en CI)
 │   ├── conftest.py                         # MockSmartRemoteServer (émulateur matériel TCP Keep-Alive)
 │   ├── ha_mock.py                          # Mocks autonomes du noyau Home Assistant

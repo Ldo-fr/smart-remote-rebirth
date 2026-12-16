@@ -6,6 +6,7 @@ Ces tests tournent dans un processus séparé de ``tests/`` : ce dossier-là rem
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 import os
 import sys
@@ -42,6 +43,16 @@ async def remote(socket_enabled: None) -> AsyncIterator[MockSmartRemoteServer]:
     await server.start()
     yield server
     await server.stop()
+
+
+@pytest.fixture
+async def remote_new_port(remote: MockSmartRemoteServer) -> AsyncIterator[int]:
+    """Second port d'écoute du même faux appareil : simule un changement d'adresse de la télécommande."""
+    server = await asyncio.start_server(remote._handle_client, remote.host, 0)  # noqa: SLF001
+    yield server.sockets[0].getsockname()[1]
+    server.close()
+    server.close_clients()  # Connexions persistantes du client : sinon wait_closed() attend leur expiration
+    await server.wait_closed()
 
 
 async def async_start_pairing(hass: HomeAssistant, remote: MockSmartRemoteServer) -> dict:
