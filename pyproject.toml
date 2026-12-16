@@ -23,3 +23,10 @@ ignore = [
 # Style Home Assistant : imports triés par nom sans distinguer "import" et "from"
 force-sort-within-sections = true
 combine-as-imports = true
+
+[tool.pytest.ini_options]
+# Tests exécutés contre un vrai Home Assistant. La suite historique (tests/) s'exécute à part,
+# avec `python -m unittest discover tests` : elle remplace les modules homeassistant par un faux HA.
+testpaths = ["tests_ha"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
