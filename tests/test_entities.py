@@ -36,57 +36,33 @@ Couvre l'intégralité des spécifications des entités et plateformes :
 from __future__ import annotations
 
 import asyncio
-import os
-import sys
-import unittest
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # Ingestion de l'environnement de mocks et shims Home Assistant
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
 from homeassistant.components.button import ButtonEntity
-from homeassistant.components.sensor import (
-    SensorDeviceClass,
-    SensorEntity,
-    SensorStateClass,
-)
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    PERCENTAGE,
-    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
-    Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity, UpdateFailed
-
-import tests.conftest
-import aiohttp
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    PLATFORMS,
-    AsyncSmartRemoteClient,
     SevenhugsData,
     SevenhugsDataUpdateCoordinator,
-    SmartRemoteData,
-    SmartRemoteDataUpdateCoordinator,
-    async_setup_entry,
-    async_unload_entry,
 )
 from custom_components.smart_remote_rebirth.binary_sensor import (
     PARALLEL_UPDATES as BINARY_SENSOR_PARALLEL_UPDATES,
-    SevenhugsConnectivityBinarySensor,
     SmartRemoteConnectivityBinarySensor,
     async_setup_entry as binary_sensor_setup_entry,
 )
@@ -95,31 +71,22 @@ from custom_components.smart_remote_rebirth.button import (
     SevenhugsBackupConfigButton,
     SevenhugsForceSyncButton,
     SevenhugsPingButton,
-    SmartRemoteBackupConfigButton,
-    SmartRemoteForceSyncButton,
-    SmartRemotePingButton,
     async_setup_entry as button_setup_entry,
 )
 from custom_components.smart_remote_rebirth.client import (
     SevenhugsAuthError,
     SevenhugsConnectionError,
-    SmartRemoteAuthError,
-    SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_HOST,
     CONF_PORT,
     CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
-    DEFAULT_NAME,
-    HARDWARE_VERSION,
-    MANUFACTURER,
-    MODEL_SR1A,
 )
 from custom_components.smart_remote_rebirth.entity import (
     SevenhugsBaseEntity,
-    SmartRemoteBaseEntity,
 )
+from tests.unittest_compat import UnittestAssertions
 
 
 class MockSmartRemoteClientForEntities:
@@ -175,13 +142,16 @@ class MockSmartRemoteClientForEntities:
         pass
 
 
-class TestSevenhugsBaseEntity(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsBaseEntity(UnittestAssertions):
     """Vérifie le comportement de SevenhugsBaseEntity et son rattachement Device Registry."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.client = MockSmartRemoteClientForEntities()
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id="base_entity_entry_001",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -197,6 +167,8 @@ class TestSevenhugsBaseEntity(unittest.IsolatedAsyncioTestCase):
         )
         self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.client, self.entry)
         await self.coord.async_refresh()
+        yield
+
 
     async def test_base_entity_inheritance_and_flags(self) -> None:
         """Vérifie l'héritage de CoordinatorEntity et les drapeaux has_entity_name et should_poll."""
@@ -209,40 +181,7 @@ class TestSevenhugsBaseEntity(unittest.IsolatedAsyncioTestCase):
         self.assertIs(entity.client, self.client)
         self.assertEqual(entity.telemetry_data["serial_number"], "SR1A_ENTITIES_999")
 
-    async def test_device_info_structure(self) -> None:
-        """Vérifie que _attr_device_info contient toutes les métadonnées exigées par Home Assistant."""
-        entity = SevenhugsBaseEntity(self.coord, self.entry, "test_feature")
-        dev_info = entity.device_info
-        self.assertIsInstance(dev_info, DeviceInfo)
 
-        self.assertEqual(dev_info.identifiers, {(DOMAIN, "SR1A_ENTITIES_999")})
-        self.assertEqual(dev_info.manufacturer, MANUFACTURER)
-        self.assertEqual(dev_info.manufacturer, "Sevenhugs")
-        self.assertEqual(dev_info.model, MODEL_SR1A)
-        self.assertEqual(dev_info.model, "SR1A")
-        self.assertEqual(dev_info.name, f"{DEFAULT_NAME} (5726)")
-        self.assertEqual(dev_info.name, "Smart Remote (5726)")
-        self.assertEqual(dev_info.sw_version, "v0.76.4")
-        self.assertEqual(dev_info.hw_version, HARDWARE_VERSION)
-        self.assertEqual(dev_info.hw_version, "FCC ID: 2AEVC-SR1A")
-        self.assertIn((CONNECTION_NETWORK_MAC, "12:34:56:78:9A:BC"), dev_info.connections)
-
-    async def test_device_info_without_mac_address(self) -> None:
-        """Vérifie que DeviceInfo reste valide sans adresse MAC."""
-        entry_no_mac = ConfigEntry(
-            entry_id="base_no_mac",
-            domain=DOMAIN,
-            title="Remote No Mac",
-            data={CONF_SERIAL_NUMBER: "SN_NO_MAC", CONF_REMOTE_ID: "1111"},
-            unique_id="SN_NO_MAC",
-        )
-        coord_no_mac = SevenhugsDataUpdateCoordinator(self.hass, self.client, entry_no_mac)
-        # Forcer data sans mac_address
-        coord_no_mac.data = {"serial_number": "SN_NO_MAC"}
-
-        entity = SevenhugsBaseEntity(coord_no_mac, entry_no_mac, "feature_x")
-        self.assertEqual(entity.device_info.connections, set())
-        self.assertEqual(entity.device_info.identifiers, {(DOMAIN, "SN_NO_MAC")})
 
     async def test_base_entity_availability_logic(self) -> None:
         """Vérifie que la disponibilité de l'entité dépend de last_update_success du coordinateur."""
@@ -277,32 +216,18 @@ class TestSevenhugsBaseEntity(unittest.IsolatedAsyncioTestCase):
         entity._attr_available = False
         self.assertFalse(entity.available)
 
-    async def test_entity_coordinator_listener_and_state_machine_write(self) -> None:
-        """Vérifie l'enregistrement de l'écouteur et l'écriture dans hass.states lors d'une mise à jour."""
-        entity = SevenhugsBaseEntity(self.coord, self.entry, "battery")
-        entity.hass = self.hass
-        entity.entity_id = "sensor.sevenhugs_battery"
-
-        await entity.async_added_to_hass()
-
-        # Rafraîchissement des données -> l'entité doit écrire son état dans hass.states
-        await self.coord.async_refresh()
-        ha_state = self.hass.states.get("sensor.sevenhugs_battery")
-        self.assertIsNotNone(ha_state)
-
-        # Retrait de l'entité -> écouteur nettoyé
-        await entity.async_will_remove_from_hass()
-        # Un refresh ultérieur ne doit plus provoquer d'erreur
-        await self.coord.async_refresh()
 
 
-class TestSevenhugsBinarySensorPlatform(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsBinarySensorPlatform(UnittestAssertions):
     """Vérifie la plateforme de capteur binaire (Connectivity) et l'invariant de disponibilité."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.client = MockSmartRemoteClientForEntities()
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id="bsensor_entry_001",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -317,6 +242,8 @@ class TestSevenhugsBinarySensorPlatform(unittest.IsolatedAsyncioTestCase):
         self.client.default_responses["/api/settings"]["serial_number"] = "SR1A_BSENSOR_456"
         self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.client, self.entry)
         await self.coord.async_refresh()
+        yield
+
 
     def test_binary_sensor_parallel_updates_constant(self) -> None:
         """Vérifie que PARALLEL_UPDATES vaut 0."""
@@ -384,13 +311,16 @@ class TestSevenhugsBinarySensorPlatform(unittest.IsolatedAsyncioTestCase):
         )
 
 
-class TestSevenhugsButtonPlatform(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsButtonPlatform(UnittestAssertions):
     """Vérifie la plateforme de boutons d'action (ForceSync, Ping, BackupConfig) et leurs traductions d'erreurs."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.client = MockSmartRemoteClientForEntities()
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id="button_entry_001",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -405,29 +335,13 @@ class TestSevenhugsButtonPlatform(unittest.IsolatedAsyncioTestCase):
         self.client.default_responses["/api/settings"]["serial_number"] = "SR1A_BUTTON_789"
         self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.client, self.entry)
         await self.coord.async_refresh()
+        yield
+
 
     def test_button_parallel_updates_constant(self) -> None:
         """Vérifie que PARALLEL_UPDATES vaut 0."""
         self.assertEqual(BUTTON_PARALLEL_UPDATES, 0)
 
-    async def test_force_sync_button_nominal_and_error(self) -> None:
-        """Vérifie le bouton de synchronisation forcée."""
-        button = SevenhugsForceSyncButton(self.coord, self.entry)
-        self.assertIsInstance(button, ButtonEntity)
-        self.assertEqual(button.entity_category, EntityCategory.DIAGNOSTIC)
-        self.assertEqual(button.icon, "mdi:sync")
-        self.assertEqual(button.unique_id, "SR1A_BUTTON_789_force_sync")
-
-        # Appel nominal
-        with patch.object(self.coord, "async_request_refresh", AsyncMock()) as mock_refresh:
-            await button.async_press()
-            mock_refresh.assert_awaited_once()
-
-        # Traduction d'erreur HomeAssistantError
-        with patch.object(self.coord, "async_request_refresh", AsyncMock(side_effect=RuntimeError("Coord lock failed"))):
-            with self.assertRaises(HomeAssistantError) as ctx:
-                await button.async_press()
-            self.assertIn("Échec de la synchronisation forcée", str(ctx.exception))
 
     async def test_ping_button_nominal_sequence(self) -> None:
         """Vérifie le séquencement nominal du bouton Ping : /api/hello puis rafraîchissement."""
@@ -470,26 +384,6 @@ class TestSevenhugsButtonPlatform(unittest.IsolatedAsyncioTestCase):
             await button.async_press()
         self.assertIn("Erreur inattendue lors du ping", str(ctx3.exception))
 
-    async def test_backup_config_button_nominal_and_state_attributes(self) -> None:
-        """Vérifie la sauvegarde de configuration et l'exposition des métadonnées dans extra_state_attributes."""
-        button = SevenhugsBackupConfigButton(self.coord, self.entry)
-        self.assertIsInstance(button, ButtonEntity)
-        self.assertEqual(button.entity_category, EntityCategory.DIAGNOSTIC)
-        self.assertEqual(button.icon, "mdi:cloud-download")
-        self.assertEqual(button.unique_id, "SR1A_BUTTON_789_backup_config")
-
-        # Avant le premier appui : aucun attribut de sauvegarde
-        self.assertEqual(button.extra_state_attributes, {})
-
-        # Exécution de la sauvegarde
-        await button.async_press()
-        self.assertIn(("GET", "/api/config"), self.client.request_calls)
-
-        attrs = button.extra_state_attributes
-        self.assertIn("last_backup_sections", attrs)
-        self.assertIn("last_backup_size", attrs)
-        self.assertEqual(set(attrs["last_backup_sections"]), {"general", "screens", "version"})
-        self.assertEqual(attrs["last_backup_size"], 3)
 
     async def test_backup_config_button_error_translations(self) -> None:
         """Vérifie la matrice de traduction d'erreurs pour le bouton Backup."""
@@ -528,70 +422,3 @@ class TestSevenhugsButtonPlatform(unittest.IsolatedAsyncioTestCase):
         )
 
 
-class TestComponentLifecycleAndPlatformForwarding(unittest.IsolatedAsyncioTestCase):
-    """Vérifie le cycle de vie complet du composant et le forwarding vers sensor, binary_sensor et button."""
-
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.server = tests.conftest.MockSmartRemoteServer()
-        await self.server.start()
-
-        self.entry = ConfigEntry(
-            entry_id="lifecycle_entry_full_001",
-            domain=DOMAIN,
-            title="Smart Remote (5726)",
-            data={
-                CONF_HOST: self.server.host,
-                CONF_PORT: self.server.port,
-                CONF_SERIAL_NUMBER: "a06fe048b48b260139",
-                CONF_REMOTE_ID: "5726",
-                "controller_id": "test_ctrl_id",
-                "client_private_key": "01" * 32,
-                "client_public_key": "02" * 32,
-                "remote_public_key": self.server.remote_pk.hex(),
-                "session_write_key": "03" * 32,
-                "session_read_key": "04" * 32,
-            },
-            unique_id="a06fe048b48b260139",
-        )
-
-    async def asyncTearDown(self) -> None:
-        await self.server.stop()
-
-    async def test_async_setup_and_unload_entry_multiplatform(self) -> None:
-        """Vérifie l'initialisation complète, le forwarding multiplateformes et le déchargement propre."""
-        setup_ok = await async_setup_entry(self.hass, self.entry)
-        self.assertTrue(setup_ok)
-
-        # Vérification du stockage des données d'exécution dans hass.data et runtime_data
-        self.assertIn(DOMAIN, self.hass.data)
-        self.assertIn(self.entry.entry_id, self.hass.data[DOMAIN])
-        runtime_data = self.hass.data[DOMAIN][self.entry.entry_id]
-        self.assertIsInstance(runtime_data, SevenhugsData)
-        self.assertIsNotNone(runtime_data.coordinator)
-        self.assertIsNotNone(runtime_data.client)
-        self.assertIsNotNone(runtime_data.session)
-
-        # Vérification du forwarding vers PLATFORMS (binary_sensor, button)
-        forwarded = self.hass.config_entries.forwarded_platforms.get(self.entry.entry_id, [])
-        self.assertEqual(len(forwarded), 2)
-        self.assertIn(Platform.BINARY_SENSOR, forwarded)
-        self.assertIn(Platform.BUTTON, forwarded)
-
-        # Déchargement propre
-        unload_ok = await async_unload_entry(self.hass, self.entry)
-        self.assertTrue(unload_ok)
-
-        # Plateformes déchargées
-        unloaded = self.hass.config_entries.unloaded_platforms.get(self.entry.entry_id, [])
-        self.assertEqual(len(unloaded), 2)
-        self.assertIn(Platform.BINARY_SENSOR, unloaded)
-        self.assertIn(Platform.BUTTON, unloaded)
-
-        # Données nettoyées
-        self.assertNotIn(self.entry.entry_id, self.hass.data.get(DOMAIN, {}))
-        self.assertIsNone(getattr(self.entry, "runtime_data", None))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -108,27 +108,27 @@ smart-remote-rebirth/
 ├── docs/                                   # Pilier 2 : Documentation de référence
 │   ├── PRD.md                              # Ce document (Source Unique de Vérité produit & architecture)
 │   ├── PROTOCOL_AND_API.md                 # Spécification rétro-ingénierie du protocole et de l'API
-│   └── TEST_INFRA.md                       # Suites de tests (vrai HA et suite autonome)
-├── tests/                                  # Pilier 3 : Suite de tests automatisés (100% exécutés en CI)
-│   ├── conftest.py                         # MockSmartRemoteServer (émulateur matériel TCP Keep-Alive)
-│   ├── ha_mock.py                          # Mocks autonomes du noyau Home Assistant
-│   └── test_*.py                           # Tests unitaires, résilience, concurrence et E2E
+│   └── TEST_INFRA.md                       # Suite de tests (pytest, vrai Home Assistant)
+├── tests/                                  # Pilier 3 : Suite de tests pytest contre un vrai Home Assistant (100% exécutés en CI)
+│   ├── conftest.py                         # Fixtures (hass, télécommande virtuelle, entrée appairée) et helpers
+│   ├── mock_remote.py                      # MockSmartRemoteServer (émulateur matériel TCP Keep-Alive)
+│   └── test_*.py                           # Tests de bout en bout, unitaires, résilience et concurrence
 ├── tools/                                  # Pilier 4 : Boîte à outils CLI & exploration hors-HA
 │   ├── pair_and_verify.py                  # Jumelage initial interactif en ligne de commande
 │   ├── pair_verify.py                      # Vérification de session et extraction de dumps JSON
-│   ├── poc_quickstart.py                   # Démonstrateur autonome (serveur virtuel ou IP physique)
 │   ├── sevenhugs_bridge.py                 # Passerelle et studio Web autonome historique
 │   ├── diagnose_factory_reset.py           # Diagnostic anciens firmwares (API v21) & sniffer MQTT 3.1.1 local
 │   └── smartremote_keys.example.json       # Modèle de fichier de clés pour les outils CLI
 ├── hacs.json                               # Déclaration de compatibilité HACS
-├── pyproject.toml                          # Configuration du linter Ruff (Python 3.12+)
-├── requirements.txt                        # Dépendances de test/CLI (cryptography, aiohttp, voluptuous)
+├── pyproject.toml                          # Configuration de Ruff et de pytest
+├── requirements.txt                        # Dépendances des outils CLI (cryptography)
+├── requirements_test.txt                   # Dépendances de test (pytest-homeassistant-custom-component)
 ├── README.md                               # Documentation utilisateur principale (Anglais)
 └── README.fr.md                            # Documentation utilisateur principale (Français)
 ```
 
 ### 3.3. Règles d'Hygiène du Dépôt et des Tests
-1. **Exécution CI à 100 %** : La commande CI `python -m unittest discover tests` exécute uniquement les fichiers correspondant au motif `test_*.py`. Tout harnais de test dans `tests/` destiné à la validation continue doit impérativement être préfixé par `test_` (ou regroupé proprement).
+1. **Exécution CI à 100 %** : La CI exécute `python -m pytest`, qui collecte les fichiers `tests/test_*.py` contre un vrai Home Assistant. Tout test destiné à la validation continue doit être préfixé par `test_`.
 2. **Exclusion stricte des artefacts locaux (`.gitignore`)** : Les fichiers binaires d'analyse (`*.apk`, `*.dex`), les clés privées personnelles (`smartremote_keys.json`), les dumps d'état personnels (`*_dump.json`, `tools/dumps/`) et les environnements virtuels (`venv/`, `.pylib/`) ne doivent jamais être committés.
 
 ---

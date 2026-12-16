@@ -1,9 +1,7 @@
 """Faux appareil Sevenhugs SR1A : serveur TCP local parlant le vrai protocole.
 
-Ne dépend d'aucun module Home Assistant (ni du faux HA de ``ha_mock``) : il sert aussi bien
-à la suite ``tests/`` qu'aux tests de ``tests_ha/`` exécutés contre un vrai Home Assistant.
-Le paquet ``custom_components.smart_remote_rebirth`` importe ``homeassistant`` : sous ``tests/``,
-``tests.ha_mock`` doit être chargé avant ce module.
+Ne dépend d'aucun module Home Assistant : il implémente le côté télécommande (SRP-6a, Pair-Verify,
+API chiffrée, assistant Lua) pour que l'intégration soit testée de bout en bout sans matériel.
 """
 
 from __future__ import annotations
@@ -57,6 +55,8 @@ class MockSmartRemoteServer:
         # Drapeaux de test de résilience
         self.force_disconnect_next_api: bool = False
         self.force_auth_error_next_api: bool = False
+        # Contrôleur oublié par la télécommande (réinitialisation) : Pair-Verify refusé
+        self.reject_pair_verify: bool = False
         self.last_api_request_data: dict | None = None
         self.lua_steps_called: list[str] = []
         # Boutons Webhook ajoutés par l'assistant Lua (nom, URL et corps de requête)
@@ -95,9 +95,9 @@ class MockSmartRemoteServer:
         self.custom_ui_store: dict[str, dict[str, Any]] = {}
         self.restored_custom_ui_ids: list[str] = []
 
-    async def start(self) -> None:
-        """Démarre le serveur mock sur un port dynamique local."""
-        self.server = await asyncio.start_server(self._handle_client, self.host, 0)
+    async def start(self, port: int = 0) -> None:
+        """Démarre le serveur mock sur un port local (dynamique par défaut, ou celui d'un redémarrage)."""
+        self.server = await asyncio.start_server(self._handle_client, self.host, port)
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
@@ -367,6 +367,9 @@ class MockSmartRemoteServer:
 
         elif state in (3, b"\x03"):
             self.m3_verify_count += 1
+            if self.reject_pair_verify:
+                # Code d'erreur TLV 0x07 = 2 (authentification) : signature du contrôleur inconnue
+                return 400, {"Content-Type": "application/pairing+tlv8"}, encode_tlv([(0x06, 4), (0x07, 2)])
             # CONTRÔLE CRITIQUE DE L'UNICITÉ DU DESCRIPTEUR DE SOCKET TCP
             if conn_id not in self.active_verify_sessions:
                 # Socket différente ou fermée : HTTP 400 avec code d'erreur TLV 0x07 = 2
@@ -455,6 +458,8 @@ class MockSmartRemoteServer:
                 ],
                 "carousel_order": list(self.carousel_order),
             }
+        elif path == "/api/config":
+            resp_obj = {"devices": [], "components": list(self.carousel_order), "rooms": [], "settings": {}}
         elif path == "/api/manifests":
             resp_obj = [
                 {"id": "sevenhugs.control.webhooks", "name": "Webhooks"},
@@ -524,6 +529,8 @@ class MockSmartRemoteServer:
         body: bytes,
         headers: dict[str, str],
     ) -> tuple[int, dict[str, str], bytes]:
+        if getattr(self, "lua_setup_unavailable", False):
+            return 503, {}, b"Service Unavailable"
         if method == "GET":
             # Transmission du cookie 7HUGS_SID
             return 200, {"Set-Cookie": "7HUGS_SID=mock_sid_session_99; Path=/"}, b"OK"

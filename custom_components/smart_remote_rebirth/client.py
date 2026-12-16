@@ -14,36 +14,7 @@ import logging
 from typing import Any
 import uuid
 
-try:
-    import aiohttp
-except ImportError:
-    # Stubs de compatibilité pour environnements sans aiohttp installé
-    class _ClientError(Exception):
-        pass
-
-    class _ClientConnectionError(_ClientError):
-        pass
-
-    class _ClientPayloadError(_ClientError):
-        pass
-
-    class _ClientTimeout:
-        def __init__(self, total: float | None = None) -> None:
-            self.total = total
-
-    class _TCPConnector:
-        def __init__(self, *args: any, **kwargs: any) -> None:
-            pass
-
-    class _AiohttpModule:
-        ClientError = _ClientError
-        ClientConnectionError = _ClientConnectionError
-        ClientPayloadError = _ClientPayloadError
-        ClientTimeout = _ClientTimeout
-        TCPConnector = _TCPConnector
-
-    aiohttp = _AiohttpModule()  # type: ignore[assignment]
-
+import aiohttp
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
@@ -518,6 +489,10 @@ class AsyncSmartRemoteClient:
                     raise SevenhugsConnectionError(
                         f"Requête HTTP {path} a retourné le statut {resp.status}{err_detail}"
                     )
+                if path == "/api/hello":
+                    # Sonde de présence servie en clair par la télécommande : seul le statut compte. Son
+                    # contenu n'est jamais exploité, il n'y a donc rien à authentifier (pas de repli en clair).
+                    return {"status": "ok", "code": resp.status}
                 if resp.status == 204 or not resp_bytes:
                     return {}
 

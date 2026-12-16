@@ -11,6 +11,7 @@ from datetime import timedelta
 import logging
 from typing import Any
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -36,24 +37,14 @@ DEFAULT_COORDINATOR_UPDATE_INTERVAL = 60
 SLEEP_CONSECUTIVE_FAILURES_THRESHOLD = 3
 
 # Tuple d'erreurs réseau tolérées lors des cycles de veille
-try:
-    import aiohttp
-    _NETWORK_ERRORS: tuple[type[Exception], ...] = (
-        SmartRemoteConnectionError,
-        TimeoutError,
-        asyncio.TimeoutError,
-        ConnectionError,
-        OSError,
-        aiohttp.ClientError,
-    )
-except ImportError:
-    _NETWORK_ERRORS = (
-        SmartRemoteConnectionError,
-        TimeoutError,
-        asyncio.TimeoutError,
-        ConnectionError,
-        OSError,
-    )
+_NETWORK_ERRORS: tuple[type[Exception], ...] = (
+    SmartRemoteConnectionError,
+    TimeoutError,
+    asyncio.TimeoutError,
+    ConnectionError,
+    OSError,
+    aiohttp.ClientError,
+)
 
 
 class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):

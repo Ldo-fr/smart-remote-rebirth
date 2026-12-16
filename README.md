@@ -127,15 +127,15 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
 
 ---
 
-## 🧪 Testing the Integration Locally (Interactive Quickstart POC)
+## 🧪 Running the Tests
 
-The repository includes a standalone demonstration script requiring no external setup:
+The test suite runs the integration inside a real Home Assistant against a virtual Smart Remote that speaks the real protocol, so no hardware is needed (Python 3.14 required):
 ```bash
-python3 tools/poc_quickstart.py
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements_test.txt
+.venv/bin/python -m pytest
 ```
-This script boots a mock Sevenhugs server, initializes the Home Assistant component, verifies connectivity and hardware metadata, and simulates a touchscreen button press that turns on a virtual Home Assistant light in under one second.
-
-*(You can also test directly with a physical remote on your network: `python3 tools/poc_quickstart.py --ip 192.168.1.XX`).*
+See [`docs/TEST_INFRA.md`](docs/TEST_INFRA.md) for details.
 
 ---
 
@@ -145,7 +145,7 @@ For developers and enthusiasts wishing to understand the architecture or interac
 
 - [**`docs/PRD.md`**](docs/PRD.md): **Product Requirements Document (Single Source of Truth)** — product vision, scope, 4-pillar repository structure, interface contracts (`smart_remote_*`), and roadmap (v0.5 $\rightarrow$ v1.0).
 - [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md): Full documented protocol specification (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, `/api/*` endpoints, and `/rom/webapp/resources/setup.lua` assistants).
-- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md): Test suites: tests against a real Home Assistant (`tests_ha/`) and the standalone suite (`tests/`).
+- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md): Test suite (pytest against a real Home Assistant and a virtual Smart Remote).
 - [**`tools/pair_and_verify.py`**](tools/pair_and_verify.py): Standalone CLI script for initial pairing and cryptographic handshake.
 - [**`tools/pair_verify.py`**](tools/pair_verify.py): Quick encrypted session check and state dumps extractor.
 - [**`tools/sevenhugs_bridge.py`**](tools/sevenhugs_bridge.py): Local Web gateway and configuration studio.

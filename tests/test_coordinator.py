@@ -32,30 +32,21 @@ Couvre l'intégralité des spécifications et exigences du coordinateur :
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from datetime import timedelta
-import logging
-import os
-import sys
-import unittest
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
 
-# Ingestion de l'environnement de mocks et shims Home Assistant
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-
-import tests.conftest
 import aiohttp
 
+# Ingestion de l'environnement de mocks et shims Home Assistant
+from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
 from custom_components.smart_remote_rebirth.client import (
-    AsyncSmartRemoteClient,
     SevenhugsAuthError,
     SevenhugsConnectionError,
 )
@@ -65,15 +56,13 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_PORT,
     CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
-    DEFAULT_NAME,
     DOMAIN,
 )
 from custom_components.smart_remote_rebirth.coordinator import (
     DEFAULT_COORDINATOR_UPDATE_INTERVAL,
-    SLEEP_CONSECUTIVE_FAILURES_THRESHOLD,
     SevenhugsDataUpdateCoordinator,
-    _NETWORK_ERRORS,
 )
+from tests.unittest_compat import UnittestAssertions
 
 
 class MockSmartRemoteClientForCoordinator:
@@ -118,12 +107,15 @@ class MockSmartRemoteClientForCoordinator:
         return self.settings_response
 
 
-class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
     """Vérifie l'initialisation et la configuration du SevenhugsDataUpdateCoordinator."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        self.entry = MockConfigEntry(
             entry_id="coord_entry_001",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -136,6 +128,8 @@ class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
             unique_id="a06fe048b48b",
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
+        yield
+
 
     async def test_coordinator_inheritance_and_defaults(self) -> None:
         """Vérifie que la classe hérite de DataUpdateCoordinator et applique les valeurs par défaut."""
@@ -155,7 +149,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coord1.name, "smart_remote_rebirth_a06fe048b48b")
 
         # 2. CONF_SERIAL_NUMBER sans unique_id
-        entry_no_uid = ConfigEntry(
+        entry_no_uid = MockConfigEntry(
             entry_id="entry_id_xyz",
             domain=DOMAIN,
             title="Remote",
@@ -166,7 +160,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coord2.name, "smart_remote_rebirth_serial_from_data")
 
         # 3. Fallback entry_id
-        entry_fallback = ConfigEntry(
+        entry_fallback = MockConfigEntry(
             entry_id="entry_id_fallback_999",
             domain=DOMAIN,
             title="Remote",
@@ -179,7 +173,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
     def test_polling_interval_options_and_fallbacks(self) -> None:
         """Vérifie la configuration de l'intervalle de polling (options -> data -> 60s)."""
         # Options prioritaires
-        entry_options = ConfigEntry(
+        entry_options = MockConfigEntry(
             entry_id="e1",
             domain=DOMAIN,
             title="Remote",
@@ -190,7 +184,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coord1.update_interval, timedelta(seconds=120))
 
         # Data quand pas d'options
-        entry_data = ConfigEntry(
+        entry_data = MockConfigEntry(
             entry_id="e2",
             domain=DOMAIN,
             title="Remote",
@@ -202,7 +196,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
 
         # Valeurs invalides : 0, négatives, non-numériques -> repli à 60s
         for invalid_val in [0, -15, "invalid", None, []]:
-            entry_invalid = ConfigEntry(
+            entry_invalid = MockConfigEntry(
                 entry_id="e3",
                 domain=DOMAIN,
                 title="Remote",
@@ -213,12 +207,15 @@ class TestSevenhugsDataUpdateCoordinatorInit(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(coord3.update_interval, timedelta(seconds=DEFAULT_COORDINATOR_UPDATE_INTERVAL))
 
 
-class TestSevenhugsDataUpdateCoordinatorTelemetry(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataUpdateCoordinatorTelemetry(UnittestAssertions):
     """Vérifie la mise à jour des données et la normalisation de la télémétrie."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        self.entry = MockConfigEntry(
             entry_id="coord_entry_002",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -232,6 +229,8 @@ class TestSevenhugsDataUpdateCoordinatorTelemetry(unittest.IsolatedAsyncioTestCa
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
         self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        yield
+
 
     async def test_nominal_telemetry_update(self) -> None:
         """Vérifie le rafraîchissement nominal complet et la population du cache."""
@@ -259,12 +258,15 @@ class TestSevenhugsDataUpdateCoordinatorTelemetry(unittest.IsolatedAsyncioTestCa
             self.assertEqual(data["serial_number"], "a06fe048b48b")
 
 
-class TestSevenhugsDataUpdateCoordinatorSleepResilience(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataUpdateCoordinatorSleepResilience(UnittestAssertions):
     """Vérifie la machine à états de résilience de veille (tolérance à 3 échecs consécutifs)."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        self.entry = MockConfigEntry(
             entry_id="coord_entry_003",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -283,6 +285,8 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(unittest.IsolatedAsyncio
         self.assertTrue(self.coord.last_update_success)
         self.assertEqual(self.coord.consecutive_failures, 0)
         self.assertTrue(self.coord.is_connected)
+        yield
+
 
     async def test_sleep_resilience_two_failures_returns_cache_silently(self) -> None:
         """Vérifie que les échecs 1 et 2 retournent les données du cache sans lever d'exception."""
@@ -299,7 +303,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(unittest.IsolatedAsyncio
         self.assertEqual(self.coord.cached_data["serial_number"], initial_cache["serial_number"])
 
         # --- Échec 2 : Timeout matériel ---
-        self.mock_client.side_effect = asyncio.TimeoutError("Socket read timeout")
+        self.mock_client.side_effect = TimeoutError("Socket read timeout")
         await self.coord.async_refresh()
 
         self.assertEqual(self.coord.consecutive_failures, 2)
@@ -371,7 +375,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(unittest.IsolatedAsyncio
         error_types = [
             SevenhugsConnectionError("Sevenhugs connection broken"),
             TimeoutError("Built-in timeout"),
-            asyncio.TimeoutError("Asyncio timeout"),
+            TimeoutError("Asyncio timeout"),
             ConnectionError("Standard connection error"),
             ConnectionResetError("Socket reset by remote"),
             OSError("No route to host"),
@@ -393,60 +397,17 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(unittest.IsolatedAsyncio
             self.assertTrue(coord.last_update_success)
 
 
-class TestSevenhugsDataUpdateCoordinatorWakeUp(unittest.IsolatedAsyncioTestCase):
-    """Vérifie le réveil événementiel (async_wake_up / async_handle_wake_up)."""
-
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
-            entry_id="coord_entry_004",
-            domain=DOMAIN,
-            title="Smart Remote (5726)",
-            data={
-                CONF_HOST: "192.168.1.100",
-                CONF_PORT: 80,
-                CONF_SERIAL_NUMBER: "a06fe048b48b",
-                CONF_REMOTE_ID: "5726",
-            },
-            unique_id="a06fe048b48b",
-        )
-        self.mock_client = MockSmartRemoteClientForCoordinator()
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
-        await self.coord.async_refresh()
-
-    async def test_async_wake_up_resets_failures_and_forces_refresh(self) -> None:
-        """Vérifie que async_wake_up réinitialise le compteur d'échecs et rafraîchit l'état."""
-        # Simuler 2 échecs de veille
-        self.mock_client.side_effect = SevenhugsConnectionError("Sleeping")
-        await self.coord.async_refresh()
-        await self.coord.async_refresh()
-        self.assertEqual(self.coord.consecutive_failures, 2)
-
-        # Déclenchement du réveil événementiel
-        self.mock_client.side_effect = None
-        self.mock_client.settings_response = {"serial_number": "SR1A987654321", "firmware_version": "v0.76.4"}
-
-        await self.coord.async_wake_up(reason="mdns_announcement")
-
-        self.assertEqual(self.coord.consecutive_failures, 0)
-        self.assertTrue(self.coord.last_update_success)
-        self.assertTrue(self.coord.is_connected)
-
-    async def test_async_handle_wake_up_alias(self) -> None:
-        """Vérifie que async_handle_wake_up fonctionne de manière identique à async_wake_up."""
-        self.coord._consecutive_failures = 3
-        self.mock_client.side_effect = None
-        await self.coord.async_handle_wake_up(reason="button_press")
-        self.assertEqual(self.coord.consecutive_failures, 0)
-        self.assertTrue(self.coord.last_update_success)
 
 
-class TestSevenhugsDataUpdateCoordinatorAuthAndColdStart(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataUpdateCoordinatorAuthAndColdStart(UnittestAssertions):
     """Vérifie les erreurs d'authentification et les comportements au démarrage à froid."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        self.entry = MockConfigEntry(
             entry_id="coord_entry_005",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -460,6 +421,8 @@ class TestSevenhugsDataUpdateCoordinatorAuthAndColdStart(unittest.IsolatedAsynci
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
         self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        yield
+
 
     async def test_auth_error_translates_to_config_entry_auth_failed(self) -> None:
         """Vérifie que SevenhugsAuthError lève ConfigEntryAuthFailed immédiatement sans tolérance veille."""
@@ -494,12 +457,15 @@ class TestSevenhugsDataUpdateCoordinatorAuthAndColdStart(unittest.IsolatedAsynci
         self.assertIn("Erreur inattendue", str(ctx.exception))
 
 
-class TestSevenhugsDataUpdateCoordinatorProperties(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataUpdateCoordinatorProperties(UnittestAssertions):
     """Vérifie l'exhaustivité des propriétés publiques exposées par le coordinateur."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        self.entry = MockConfigEntry(
             entry_id="coord_entry_006",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -514,6 +480,8 @@ class TestSevenhugsDataUpdateCoordinatorProperties(unittest.IsolatedAsyncioTestC
         self.mock_client = MockSmartRemoteClientForCoordinator()
         self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         await self.coord.async_refresh()
+        yield
+
 
     def test_properties_values_and_types(self) -> None:
         """Valide le typage et les valeurs retournées par toutes les propriétés."""
@@ -543,12 +511,15 @@ class TestSevenhugsDataUpdateCoordinatorProperties(unittest.IsolatedAsyncioTestC
         self.assertEqual(self.coord.firmware_version, "v0.76.4")
 
 
-class TestSevenhugsDataUpdateCoordinatorListeners(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataUpdateCoordinatorListeners(UnittestAssertions):
     """Vérifie la notification des écouteurs Home Assistant lors des mises à jour."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        self.entry = MockConfigEntry(
             entry_id="coord_entry_007",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -561,6 +532,8 @@ class TestSevenhugsDataUpdateCoordinatorListeners(unittest.IsolatedAsyncioTestCa
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
         self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        yield
+
 
     async def test_listeners_notified_on_update_and_removal(self) -> None:
         """Vérifie l'enregistrement, l'appel et la désinscription d'un écouteur."""
@@ -584,7 +557,3 @@ class TestSevenhugsDataUpdateCoordinatorListeners(unittest.IsolatedAsyncioTestCa
         unsubscribe()
         await self.coord.async_refresh()
         self.assertEqual(listener_called_count, 2)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -10,21 +10,12 @@ Suite de tests de résistance développée par challenger_p1_1 :
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
-import sys
-import time
-from typing import Any
-
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PROJECT_ROOT)
-import tests.conftest
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
 from custom_components.smart_remote_rebirth.crypto import (
-    API_NONCE,
     SRP_G,
     SRP_N,
     big_integer_from_bytes,
@@ -218,8 +209,7 @@ def test_adversarial_chacha20_poly1305_tampering() -> None:
     assert trunc_rejections == c_len
 
     # 4. Splicing de tag
-    key2 = ChaCha20Poly1305.generate_key()
-    c2 = encrypt_api_payload(key, "Autre message chiffré".encode("utf-8"))
+    c2 = encrypt_api_payload(key, "Autre message chiffré".encode())
     spliced = ciphertext[:p_len] + c2[-16:]
     try:
         decrypt_api_payload(key, spliced)
@@ -305,46 +295,3 @@ def test_adversarial_srp6a_rfc5054_stress() -> None:
         bad_m2 = bytearray(server_m2)
         bad_m2[0] ^= 0xFF
         assert verify_srp_m2(a_bytes, m1_proof, client_k, bytes(bad_m2)) is False
-
-
-def run_all_adversarial_tests() -> int:
-    tests = [
-        test_adversarial_nimbusds_biginteger,
-        test_adversarial_tlv8_chunking_and_malformed,
-        test_adversarial_chacha20_poly1305_tampering,
-        test_adversarial_srp6a_rfc5054_stress,
-    ]
-    passed = 0
-    failed = 0
-    print(f"\n=== Lancement de {len(tests)} bancs d'essais adversariaux pour crypto.py ===")
-    for test_fn in tests:
-        try:
-            t0 = time.perf_counter()
-            test_fn()
-            t1 = time.perf_counter()
-            print(f"  [PASS] {test_fn.__name__} ({t1 - t0:.3f} s)")
-            passed += 1
-        except Exception as e:
-            print(f"  [FAIL] {test_fn.__name__}: {e}")
-            failed += 1
-
-    print(f"=== Bilan bancs d'essais adversariaux : {passed} réussis, {failed} échoués ===\n")
-    return failed
-
-
-def load_tests(loader: Any, standard_tests: Any, pattern: Any) -> Any:
-    import unittest
-    suite = unittest.TestSuite()
-    tests = [
-        test_adversarial_nimbusds_biginteger,
-        test_adversarial_tlv8_chunking_and_malformed,
-        test_adversarial_chacha20_poly1305_tampering,
-        test_adversarial_srp6a_rfc5054_stress,
-    ]
-    for fn in tests:
-        suite.addTest(unittest.FunctionTestCase(fn))
-    return suite
-
-
-if __name__ == "__main__":
-    sys.exit(run_all_adversarial_tests())

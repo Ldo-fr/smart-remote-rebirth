@@ -2,26 +2,19 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import unittest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import tests.conftest  # noqa: F401
-from tests.conftest import MockSmartRemoteServer
 
 import aiohttp
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+import pytest
 
 from custom_components.smart_remote_rebirth.client import AsyncSmartRemoteClient
-from custom_components.smart_remote_rebirth.config_flow import SmartRemoteConfigFlow
-from custom_components.smart_remote_rebirth.const import (
-    CONF_API_VERSION,
-    CONF_HOST,
-    CONF_MIN_API_VERSION,
-    CONF_PORT,
-)
+from custom_components.smart_remote_rebirth.const import CONF_API_VERSION, CONF_MIN_API_VERSION
+from tests.conftest import async_pair_remote
+from tests.mock_remote import MockSmartRemoteServer
+
+# Le faux appareil écoute sur 127.0.0.1
+pytestmark = pytest.mark.usefixtures("socket_enabled")
 
 
 class TestDynamicApiVersionNegotiation(unittest.IsolatedAsyncioTestCase):
@@ -102,26 +95,19 @@ class TestDynamicApiVersionNegotiation(unittest.IsolatedAsyncioTestCase):
         finally:
             await session.close()
 
-    async def test_config_flow_detects_v21_during_probe_and_persists_entry_data(self) -> None:
-        """Le ConfigFlow détecte X-Version: 21 / X-Min-Version: 17 sur /api/hello (404) et les persiste."""
-        hass = HomeAssistant()
-        flow = SmartRemoteConfigFlow()
-        flow.hass = hass
 
-        res_user = await flow.async_step_user({CONF_HOST: self.server.host, CONF_PORT: self.server.port})
-        self.assertEqual(res_user["type"], FlowResultType.FORM)
-        self.assertEqual(res_user["step_id"], "pair_init")
-        self.assertEqual(flow.api_version, "21")
-        self.assertEqual(flow.min_api_version, "17")
+async def test_config_flow_detects_v21_and_persists_it(hass: HomeAssistant, remote: MockSmartRemoteServer) -> None:
+    """Le flux détecte X-Version: 21 / X-Min-Version: 17 sur /api/hello (404) et les persiste dans l'entrée."""
+    remote.api_version = "21"
+    remote.min_api_version = "17"
+    remote.enforce_api_version = True
+    remote.hello_not_found = True
 
-        res_init = await flow.async_step_pair_init({})
-        self.assertEqual(res_init["type"], FlowResultType.FORM)
-        self.assertEqual(res_init["step_id"], "pair_pin")
+    entry = await async_pair_remote(hass, remote)
 
-        res_pin = await flow.async_step_pair_pin({"pin": "123-45-678"})
-        self.assertEqual(res_pin["type"], FlowResultType.CREATE_ENTRY)
-        self.assertEqual(res_pin["data"][CONF_API_VERSION], "21")
-        self.assertEqual(res_pin["data"][CONF_MIN_API_VERSION], "17")
+    assert entry.data[CONF_API_VERSION] == "21"
+    assert entry.data[CONF_MIN_API_VERSION] == "17"
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 class TestFactoryResetDiagnosticTool(unittest.TestCase):
@@ -168,7 +154,3 @@ class TestFactoryResetDiagnosticTool(unittest.TestCase):
         self.assertIn("config/create", summary)
         self.assertIn('{"ok":true}', summary)
         self.assertEqual(resp, b"\x40\x02\x00\x07")  # PUBACK
-
-
-if __name__ == "__main__":
-    unittest.main()

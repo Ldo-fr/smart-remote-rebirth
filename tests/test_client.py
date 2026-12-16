@@ -13,22 +13,21 @@ Valide :
 from __future__ import annotations
 
 import asyncio
-import os
-import sys
+from typing import Any
 
-# Injection de l'environnement de test
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import tests.conftest  # Configure le path et les shims si besoin
-
-import pytest
+import aiohttp
 from cryptography.hazmat.primitives.asymmetric import ed25519
+import pytest
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
     SevenhugsAuthError,
     SevenhugsConnectionError,
 )
-from tests.conftest import MockSmartRemoteServer, aiohttp
+from tests.mock_remote import MockSmartRemoteServer
+
+# Ces tests parlent au faux appareil, qui écoute sur 127.0.0.1
+pytestmark = pytest.mark.usefixtures("socket_enabled")
 
 
 @pytest.mark.asyncio
@@ -421,7 +420,7 @@ async def test_async_request_timeout_recovery() -> None:
             nonlocal timeout_injections_remaining
             if "/api/" in str(url) and timeout_injections_remaining > 0:
                 timeout_injections_remaining -= 1
-                raise asyncio.TimeoutError("Timeout réseau simulé sur endpoint API")
+                raise TimeoutError("Timeout réseau simulé sur endpoint API")
             return orig_request(method, url, **kwargs)
 
         session.request = timeout_intercept_request
@@ -527,7 +526,7 @@ async def test_cleartext_json_fallback_is_strictly_rejected() -> None:
             async def read(self) -> bytes:
                 return b'{"battery": 1, "charging": true, "spoofed": true}'
 
-            async def __aenter__(self) -> "FakeCleartextResponse":
+            async def __aenter__(self) -> FakeCleartextResponse:
                 return self
 
             async def __aexit__(self, *args: Any) -> None:
@@ -624,67 +623,3 @@ async def test_proactive_session_key_rotation() -> None:
         await client.close()
         await session.close()
         await server.stop()
-
-
-def run_all_async_tests() -> int:
-    """Exécute l'ensemble des tests asynchrones de test_client.py et rapporte le bilan."""
-    tests = [
-        test_pair_setup_latency_non_blocking,
-        test_pair_verify_same_socket_descriptor,
-        test_pair_verify_fails_if_socket_changed,
-        test_pair_verify_concurrency_anti_thundering_herd,
-        test_async_request_transparent_reconnect_on_closed_socket,
-        test_async_request_concurrent_recovery_under_socket_failure,
-        test_async_request_persistent_failure_raises,
-        test_async_request_timeout_recovery,
-        test_async_request_invalid_tag_triggers_auto_reconnect,
-        test_async_push_webhooks_flow,
-        test_cleartext_json_fallback_is_strictly_rejected,
-        test_async_push_webhooks_rejects_malicious_setup_url,
-        test_proactive_session_key_rotation,
-    ]
-    passed = 0
-    failed = 0
-    print(f"\n=== Lancement de {len(tests)} tests pour test_client.py ===")
-    for test_fn in tests:
-        try:
-            asyncio.run(test_fn())
-            print(f"  [PASS] {test_fn.__name__}")
-            passed += 1
-        except Exception as e:
-            import traceback
-            print(f"  [FAIL] {test_fn.__name__}: {e}")
-            traceback.print_exc()
-            failed += 1
-
-    print(f"=== Bilan test_client.py : {passed} réussis, {failed} échoués ===\n")
-    return failed
-
-
-def load_tests(loader: Any, standard_tests: Any, pattern: Any) -> Any:
-    """Protocole de découverte unittest pour exécuter les tests asynchrones sans dépendance externe."""
-    import unittest
-    suite = unittest.TestSuite()
-    tests = [
-        test_pair_setup_latency_non_blocking,
-        test_pair_verify_same_socket_descriptor,
-        test_pair_verify_fails_if_socket_changed,
-        test_pair_verify_concurrency_anti_thundering_herd,
-        test_async_request_transparent_reconnect_on_closed_socket,
-        test_async_request_concurrent_recovery_under_socket_failure,
-        test_async_request_persistent_failure_raises,
-        test_async_request_timeout_recovery,
-        test_async_request_invalid_tag_triggers_auto_reconnect,
-        test_async_push_webhooks_flow,
-        test_cleartext_json_fallback_is_strictly_rejected,
-        test_async_push_webhooks_rejects_malicious_setup_url,
-        test_proactive_session_key_rotation,
-    ]
-    for fn in tests:
-        tc = unittest.FunctionTestCase(lambda f=fn: asyncio.run(f()), description=fn.__name__)
-        suite.addTest(tc)
-    return suite
-
-
-if __name__ == "__main__":
-    sys.exit(run_all_async_tests())

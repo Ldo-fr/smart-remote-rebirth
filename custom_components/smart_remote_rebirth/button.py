@@ -214,6 +214,9 @@ class SmartRemoteBackupConfigButton(SmartRemoteBaseEntity, ButtonEntity):
         try:
             config_data = await self.client.async_request("GET", "/api/config")
             self._last_backup = config_data if isinstance(config_data, dict) else {}
+            # Home Assistant écrit l'état du bouton avant d'appeler async_press : sans nouvelle écriture,
+            # les attributs de la sauvegarde ne seraient visibles qu'à la prochaine mise à jour.
+            self.async_write_ha_state()
             _LOGGER.info(
                 "Sauvegarde de configuration Smart Remote réussie pour %s (%d sections)",
                 self.entry.title,

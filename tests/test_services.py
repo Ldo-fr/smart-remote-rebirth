@@ -16,8 +16,8 @@ from custom_components.smart_remote_rebirth.const import (
     SERVICE_SET_CAROUSEL_ORDER,
     SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
+from tests.conftest import async_pair_remote
 from tests.mock_remote import MockSmartRemoteServer
-from tests_ha.conftest import async_pair_remote
 
 PANASONIC = "sevenhugs.control.infrared:osm_T3825_31572c5c"
 BOSE = "sevenhugs.control.infrared:SOLO5_M3708_fff1980f"

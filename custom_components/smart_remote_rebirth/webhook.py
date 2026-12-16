@@ -16,16 +16,10 @@ import secrets
 from typing import Any
 
 from aiohttp import web
+from homeassistant.components import webhook
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
 import voluptuous as vol
-
-try:
-    from homeassistant.components import webhook
-    from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant
-except ImportError:
-    webhook = Any  # type: ignore[misc,assignment]
-    ConfigEntry = Any  # type: ignore[misc,assignment]
-    HomeAssistant = Any  # type: ignore[misc,assignment]
 
 from .const import (
     CONF_ENTITIES,

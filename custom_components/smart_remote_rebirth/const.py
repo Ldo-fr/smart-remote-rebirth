@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from homeassistant.const import Platform
+
 DOMAIN = "smart_remote_rebirth"
 
 # Clés de configuration de la ConfigEntry
@@ -110,15 +112,7 @@ ERROR_ALREADY_CONFIGURED = "already_configured"
 ERROR_UNKNOWN = "unknown"
 
 # Plateformes supportées (FR-3 : binary_sensor et button uniquement)
-try:
-    from homeassistant.const import Platform
-
-    PLATFORMS: list[Platform] = [
-        Platform.BINARY_SENSOR,
-        Platform.BUTTON,
-    ]
-except ImportError:
-    PLATFORMS: list[str] = [  # type: ignore[no-redef]
-        "binary_sensor",
-        "button",
-    ]
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+]

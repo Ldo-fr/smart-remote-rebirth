@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
@@ -20,25 +21,6 @@ from .const import (
     CONF_SESSION_WRITE_KEY,
     DOMAIN,
 )
-
-try:
-    from homeassistant.components.diagnostics import async_redact_data
-except ImportError:
-    REDACTED = "**REDACTED**"
-
-    def async_redact_data(data: Any, to_redact: set[str] | list[str]) -> Any:
-        """Fonction de repli d'anonymisation récursive hors environnement Home Assistant complet."""
-        if isinstance(data, Mapping):
-            redacted: dict[str, Any] = {}
-            for key, val in data.items():
-                if key in to_redact:
-                    redacted[key] = REDACTED
-                else:
-                    redacted[key] = async_redact_data(val, to_redact)
-            return redacted
-        if isinstance(data, list):
-            return [async_redact_data(item, to_redact) for item in data]
-        return data
 
 TO_REDACT: set[str] = {
     CONF_CLIENT_PRIVATE_KEY,

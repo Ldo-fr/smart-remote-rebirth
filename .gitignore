@@ -29,3 +29,4 @@ apk_dump/
 
 # Antigravity
 .agents/
+.coverage
