@@ -11,7 +11,6 @@ on:
       - opened
       - synchronize
       - reopened
-      - edited
 
 permissions:
   contents: read
@@ -21,31 +20,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  pr-title:
-    name: Validate PR Title (Conventional Commits)
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    permissions:
-      pull-requests: read
-    steps:
-      - name: Verify PR Title format
-        uses: amannn/action-semantic-pull-request@v6
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          types: |
-            feat
-            fix
-            docs
-            style
-            refactor
-            perf
-            test
-            build
-            ci
-            chore
-            revert
-
   lint:
     name: Code Linting (Ruff)
     runs-on: ubuntu-latest

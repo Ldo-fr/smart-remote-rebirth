@@ -1,0 +1,46 @@
+name: PR Title
+
+# Séparé de la CI : modifier la description d'une PR déclenche l'événement "edited", qui ne doit
+# relancer que cette vérification (et seulement si le titre a changé), pas toute la CI.
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: Validate PR Title (Conventional Commits)
+    runs-on: ubuntu-latest
+    if: github.event.action != 'edited' || github.event.changes.title != null
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Verify PR Title format
+        uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            style
+            refactor
+            perf
+            test
+            build
+            ci
+            chore
+            revert
