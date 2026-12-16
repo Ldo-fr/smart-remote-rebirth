@@ -44,3 +44,23 @@ async def test_unreachable_remote_at_startup_retries_setup(
     await hass.async_block_till_done()
 
     assert loaded_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_runtime_data_is_set_at_setup_and_cleared_at_unload(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    runtime_data = loaded_entry.runtime_data
+    assert runtime_data is hass.data[DOMAIN][loaded_entry.entry_id]
+    assert runtime_data.coordinator.data is not None
+    assert runtime_data.client is not None
+
+    assert await hass.config_entries.async_unload(loaded_entry.entry_id)
+    # Home Assistant supprime lui-même l'attribut après le déchargement
+    assert getattr(loaded_entry, "runtime_data", None) is None
+
+    # Échec du setup (télécommande injoignable) : rien ne reste attaché à l'entrée
+    await remote.stop()
+    await hass.config_entries.async_setup(loaded_entry.entry_id)
+    await hass.async_block_till_done()
+    assert loaded_entry.state is ConfigEntryState.SETUP_RETRY
+    assert getattr(loaded_entry, "runtime_data", None) is None

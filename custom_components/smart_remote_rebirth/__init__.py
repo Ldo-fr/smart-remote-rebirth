@@ -209,8 +209,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         injector=injector,
     )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime_data
-    if hasattr(entry, "runtime_data"):
-        entry.runtime_data = runtime_data
+    # Pas de garde hasattr() : ConfigEntry déclare runtime_data sans valeur, l'attribut
+    # n'existe qu'une fois affecté (hasattr() le voyait donc absent dans le vrai Home Assistant).
+    entry.runtime_data = runtime_data
 
     # Premier rafraîchissement d'état initial, webhook, écouteur d'options, aiguillage des plateformes et sync
     try:
@@ -365,7 +366,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # 3. Récupération et nettoyage des descripteurs de connexion et sessions TCP
     data = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-    if not data and hasattr(entry, "runtime_data"):
+    if not data:
         data = getattr(entry, "runtime_data", None)
 
     if data:
@@ -394,8 +395,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             session.detach()
 
     # 4. Réinitialisation explicite de runtime_data
-    if hasattr(entry, "runtime_data"):
-        entry.runtime_data = None
+    entry.runtime_data = None
 
     # 5. Nettoyage de l'espace de domaine si vide (les services restent enregistrés, cf. async_setup)
     if DOMAIN in hass.data and not hass.data[DOMAIN]:
