@@ -67,9 +67,6 @@ from .const import (
     DEFAULT_WEBHOOK_SCREEN_NAME,
     DOMAIN,
     PLATFORMS,
-    SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
-    SERVICE_SET_CAROUSEL_ORDER,
-    SERVICE_SET_CUSTOM_UI_LAYOUT,
     WEBHOOK_ID_PREFIX,
 )
 from .coordinator import (
@@ -77,8 +74,9 @@ from .coordinator import (
     SmartRemoteCoordinator,
     SmartRemoteDataUpdateCoordinator,
 )
-from .custom_ui import build_custom_ui_payload, resolve_component_id_from_carousel
+from .entry_updates import OPTIONS_AT_SETUP, REMOVE, async_clear_one_shot_options, should_skip_reload
 from .lua_injector import SevenhugsLuaInjector, SmartRemoteLuaInjector
+from .services import async_setup_services
 from .webhook import (
     async_build_secret_webhook_id,
     async_register_webhook,
@@ -86,6 +84,14 @@ from .webhook import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Configuration uniquement via l'interface (ConfigEntry) : pas de configuration YAML
+try:
+    from homeassistant.helpers import config_validation as cv
+
+    CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+except ImportError:
+    pass
 
 __all__ = [
     "DOMAIN",
@@ -172,7 +178,11 @@ SevenhugsData = SmartRemoteData
 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
-    """Initialise le composant Smart Remote Rebirth (mode déclaratif YAML non supporté, UI uniquement)."""
+    """Initialise le composant Smart Remote Rebirth (mode déclaratif YAML non supporté, UI uniquement).
+
+    Les services sont enregistrés ici, une seule fois, et non à chaque ConfigEntry.
+    """
+    async_setup_services(hass)
     return True
 
 
@@ -237,7 +247,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         # Écouteur de rechargement lors de la modification des options
         setup_options = getattr(entry, "options", None)
-        runtime_data["_options_at_setup"] = dict(setup_options) if isinstance(setup_options, Mapping) else {}
+        runtime_data[OPTIONS_AT_SETUP] = dict(setup_options) if isinstance(setup_options, Mapping) else {}
         if hasattr(entry, "add_update_listener") and hasattr(entry, "async_on_unload"):
             entry.async_on_unload(entry.add_update_listener(update_listener))
 
@@ -263,6 +273,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             else:
                 pending_deletes = list(delete_devices)
 
+            deletes_done = not pending_deletes
             if pending_deletes:
                 try:
                     _LOGGER.info(
@@ -271,10 +282,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         pending_deletes,
                     )
                     await client.async_delete_remote_items(pending_deletes)
+                    deletes_done = True
                     if hasattr(coordinator, "async_request_refresh"):
                         await coordinator.async_request_refresh()
                 except Exception as del_err:
+                    # La demande reste enregistrée : nouvelle tentative au prochain démarrage
                     _LOGGER.warning("Erreur lors de la suppression d'appareils sur la télécommande: %s", del_err)
+
+            # Demande à usage unique : effacée une fois les appareils supprimés (ou déjà absents),
+            # pour ne pas être rejouée à chaque démarrage ou rechargement
+            if deletes_done:
+                async_clear_one_shot_options(hass, entry, {CONF_DELETE_DEVICES: REMOVE})
 
         auto_sync = options.get(CONF_AUTO_SYNC_WEBHOOKS, DEFAULT_AUTO_SYNC_WEBHOOKS)
         trigger_resync = options.get(CONF_TRIGGER_RESYNC, False) or webhook_id_migrated or legacy_webhook_pending
@@ -305,8 +323,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             else:
                 sync_task = asyncio.create_task(injector.async_sync_entities())
             runtime_data["_sync_task"] = sync_task
-
-        _async_register_services(hass)
 
     except Exception:
         await async_unload_entry(hass, entry)
@@ -392,178 +408,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if hasattr(entry, "runtime_data"):
         entry.runtime_data = None
 
-    # 5. Nettoyage de l'espace de domaine et des services si vide
+    # 5. Nettoyage de l'espace de domaine si vide (les services restent enregistrés, cf. async_setup)
     if DOMAIN in hass.data and not hass.data[DOMAIN]:
         hass.data.pop(DOMAIN, None)
-        if hasattr(hass, "services") and hasattr(hass.services, "async_remove"):
-            for svc_name in (
-                SERVICE_SET_CAROUSEL_ORDER,
-                SERVICE_SET_CUSTOM_UI_LAYOUT,
-                SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
-            ):
-                if hasattr(hass.services, "has_service") and hass.services.has_service(DOMAIN, svc_name):
-                    hass.services.async_remove(DOMAIN, svc_name)
 
     return True
-
-
-def _resolve_runtime_data(hass: HomeAssistant, entry_id: str | None = None) -> Any:
-    """Résout le conteneur SmartRemoteData cible pour un appel de service."""
-    domain_data = getattr(hass, "data", {}).get(DOMAIN, {}) if hasattr(hass, "data") else {}
-    if not isinstance(domain_data, Mapping) or not domain_data:
-        raise HomeAssistantError("Aucune télécommande Smart Remote n'est configurée ou active")
-
-    if isinstance(entry_id, str) and entry_id.strip():
-        target = domain_data.get(entry_id.strip())
-        if target is None:
-            raise HomeAssistantError(f"ConfigEntry Smart Remote introuvable : {entry_id}")
-        return target
-
-    return next(iter(domain_data.values()))
-
-
-def _extract_carousel_from_runtime(runtime_data: Any) -> list[dict[str, Any]]:
-    """Extrait la liste carousel_order en cache du coordinateur si disponible."""
-    coordinator = getattr(runtime_data, "coordinator", None) or (
-        runtime_data.get("coordinator") if isinstance(runtime_data, Mapping) else None
-    )
-    coord_data = getattr(coordinator, "data", None) if coordinator else None
-    if isinstance(coord_data, Mapping):
-        raw_settings = coord_data.get("raw_settings")
-        if isinstance(raw_settings, Mapping) and isinstance(raw_settings.get("carousel_order"), list):
-            return list(raw_settings["carousel_order"])
-    return []
-
-
-def _async_register_services(hass: HomeAssistant) -> None:
-    """Enregistre les services Home Assistant du Jalon v0.6 (Carrousel & Custom UI 6x12)."""
-    if not hasattr(hass, "services") or not hasattr(hass.services, "async_register"):
-        return
-
-    async def handle_set_carousel_order(call: Any) -> None:
-        data = getattr(call, "data", None) or getattr(call, "service_data", {}) or {}
-        runtime_data = _resolve_runtime_data(hass, data.get("entry_id"))
-        client: AsyncSmartRemoteClient = getattr(
-            runtime_data, "client", runtime_data.get("client") if isinstance(runtime_data, Mapping) else None
-        )
-        coordinator = getattr(
-            runtime_data, "coordinator", runtime_data.get("coordinator") if isinstance(runtime_data, Mapping) else None
-        )
-        items = data.get("items") if "items" in data else data.get("carousel_order")
-        if items is not None and not isinstance(items, list):
-            raise HomeAssistantError("Le paramètre 'items' doit être une liste d'écrans")
-        wh_name = data.get(CONF_WEBHOOK_SCREEN_NAME)
-        pin_first = bool(data.get(CONF_PIN_HA_FIRST, False))
-
-        try:
-            await client.async_update_carousel_order(
-                items,
-                webhook_screen_name=str(wh_name) if isinstance(wh_name, str) else None,
-                pin_ha_first=pin_first,
-            )
-            if coordinator is not None and hasattr(coordinator, "async_request_refresh"):
-                await coordinator.async_request_refresh()
-        except Exception as err:
-            raise HomeAssistantError(f"Échec de la mise à jour du carrousel Smart Remote : {err}") from err
-
-    async def handle_set_custom_ui_layout(call: Any) -> None:
-        data = getattr(call, "data", None) or getattr(call, "service_data", {}) or {}
-        runtime_data = _resolve_runtime_data(hass, data.get("entry_id"))
-        client: AsyncSmartRemoteClient = getattr(
-            runtime_data, "client", runtime_data.get("client") if isinstance(runtime_data, Mapping) else None
-        )
-        target = str(data.get("device") or data.get("component_id") or "").strip()
-        if not target:
-            raise HomeAssistantError("Le paramètre 'device' ou 'component_id' est requis")
-
-        try:
-            carousel = _extract_carousel_from_runtime(runtime_data)
-            if not carousel:
-                settings = await client.async_request("GET", "/api/settings")
-                if isinstance(settings, Mapping) and isinstance(settings.get("carousel_order"), list):
-                    carousel = list(settings["carousel_order"])
-
-            component_id = resolve_component_id_from_carousel(target, carousel)
-            raw_layout = data.get("raw_layout")
-            existing_ui: dict[str, Any] | None = None
-            available_commands: list[dict[str, Any]] = []
-
-            if raw_layout is None:
-                try:
-                    existing_ui = await client.async_get_custom_ui(component_id)
-                except Exception:
-                    existing_ui = None
-                try:
-                    available_commands = await client.async_get_device_commands(component_id)
-                except Exception:
-                    available_commands = []
-
-            payload = build_custom_ui_payload(
-                component_id,
-                widgets=data.get("widgets"),
-                screens=data.get("screens"),
-                raw_layout=raw_layout,
-                top_key=data.get("top_key", "power"),
-                top_icon=str(data.get("top_icon") or "speakers"),
-                existing_ui=existing_ui,
-                available_commands=available_commands,
-            )
-            await client.async_set_custom_ui(component_id, payload)
-        except HomeAssistantError:
-            raise
-        except Exception as err:
-            raise HomeAssistantError(
-                f"Échec de la configuration Custom UI 6x12 pour {target!r} : {err}"
-            ) from err
-
-    async def handle_restore_custom_ui_layout(call: Any) -> None:
-        data = getattr(call, "data", None) or getattr(call, "service_data", {}) or {}
-        runtime_data = _resolve_runtime_data(hass, data.get("entry_id"))
-        client: AsyncSmartRemoteClient = getattr(
-            runtime_data, "client", runtime_data.get("client") if isinstance(runtime_data, Mapping) else None
-        )
-        target = str(data.get("device") or data.get("component_id") or "").strip()
-        if not target:
-            raise HomeAssistantError("Le paramètre 'device' ou 'component_id' est requis")
-
-        try:
-            carousel = _extract_carousel_from_runtime(runtime_data)
-            if not carousel:
-                settings = await client.async_request("GET", "/api/settings")
-                if isinstance(settings, Mapping) and isinstance(settings.get("carousel_order"), list):
-                    carousel = list(settings["carousel_order"])
-
-            component_id = resolve_component_id_from_carousel(target, carousel)
-            await client.async_restore_custom_ui(component_id)
-        except Exception as err:
-            raise HomeAssistantError(
-                f"Échec de la restauration Custom UI pour {target!r} : {err}"
-            ) from err
-
-    for svc_name, handler in (
-        (SERVICE_SET_CAROUSEL_ORDER, handle_set_carousel_order),
-        (SERVICE_SET_CUSTOM_UI_LAYOUT, handle_set_custom_ui_layout),
-        (SERVICE_RESTORE_CUSTOM_UI_LAYOUT, handle_restore_custom_ui_layout),
-    ):
-        if not (hasattr(hass.services, "has_service") and hass.services.has_service(DOMAIN, svc_name)):
-            hass.services.async_register(DOMAIN, svc_name, handler)
 
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Met à jour les options et recharge la configuration avec re-synchronisation.
 
-    Une mise à jour interne de ``entry.data`` (clôture de la migration du webhook) pose
-    ``_skip_reload_if_options`` avec les options du setup : si elles n'ont pas changé depuis, l'écouteur
-    ne recharge pas l'intégration. Un vrai changement d'options déclenche toujours le rechargement.
+    Les mises à jour internes de la ConfigEntry (cf. ``entry_updates``) ne rechargent pas l'intégration
+    tant que les options sont celles attendues ; un vrai changement d'options recharge toujours.
     """
-    domain_data = getattr(hass, "data", {}).get(DOMAIN, {}) if hasattr(hass, "data") else {}
-    current = domain_data.get(entry.entry_id) if isinstance(domain_data, Mapping) else None
-    if isinstance(current, dict):
-        expected_options = current.pop("_skip_reload_if_options", None)
-        raw_options = getattr(entry, "options", None)
-        current_options = dict(raw_options) if isinstance(raw_options, Mapping) else {}
-        if expected_options is not None and expected_options == current_options:
-            return
+    if should_skip_reload(hass, entry):
+        return
 
     if hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_reload"):
         await hass.config_entries.async_reload(entry.entry_id)

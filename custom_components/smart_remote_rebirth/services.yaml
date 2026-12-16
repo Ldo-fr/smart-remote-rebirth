@@ -24,11 +24,12 @@ set_carousel_order:
       selector:
         boolean:
     entry_id:
-      name: Config Entry ID
-      description: Optional config entry ID when multiple Smart Remotes are configured.
+      name: Smart Remote
+      description: Target remote. Required when several Smart Remotes are configured; optional with a single one.
       required: false
       selector:
-        text:
+        config_entry:
+          integration: smart_remote_rebirth
 
 set_custom_ui_layout:
   name: Set Custom UI 6x12 grid layout
@@ -75,11 +76,12 @@ set_custom_ui_layout:
       selector:
         text:
     entry_id:
-      name: Config Entry ID
-      description: Optional config entry ID when multiple Smart Remotes are configured.
+      name: Smart Remote
+      description: Target remote. Required when several Smart Remotes are configured; optional with a single one.
       required: false
       selector:
-        text:
+        config_entry:
+          integration: smart_remote_rebirth
 
 restore_custom_ui_layout:
   name: Restore default Custom UI layout
@@ -93,8 +95,9 @@ restore_custom_ui_layout:
       selector:
         text:
     entry_id:
-      name: Config Entry ID
-      description: Optional config entry ID when multiple Smart Remotes are configured.
+      name: Smart Remote
+      description: Target remote. Required when several Smart Remotes are configured; optional with a single one.
       required: false
       selector:
-        text:
+        config_entry:
+          integration: smart_remote_rebirth

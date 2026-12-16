@@ -718,6 +718,7 @@ class MockServices:
         self.hass = hass
         self.calls: list[ServiceCall] = []
         self._services: dict[tuple[str, str], Callable] = {}
+        self._schemas: dict[tuple[str, str], Any] = {}
 
     def async_register(
         self,
@@ -727,6 +728,10 @@ class MockServices:
         schema: Any = None,
     ) -> None:
         self._services[(domain, service)] = service_func
+        if schema is not None:
+            self._schemas[(domain, service)] = schema
+        else:
+            self._schemas.pop((domain, service), None)
 
     register = async_register
 
@@ -746,6 +751,11 @@ class MockServices:
         target: dict[str, Any] | None = None,
         context: Any = None,
     ) -> Any:
+        # Comme Home Assistant : le schéma du service valide (et normalise) les données avant l'appel
+        schema = self._schemas.get((domain, service))
+        if schema is not None:
+            service_data = schema(dict(service_data or {}))
+
         call = ServiceCall(
             domain=domain,
             service=service,

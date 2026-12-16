@@ -123,6 +123,7 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
      - `smart_remote_rebirth.set_carousel_order`
      - `smart_remote_rebirth.set_custom_ui_layout`
      - `smart_remote_rebirth.restore_custom_ui_layout`
+   - With several Smart Remotes, these actions require the `entry_id` field (the **Smart Remote** picker) to choose the target remote.
 
 ---
 

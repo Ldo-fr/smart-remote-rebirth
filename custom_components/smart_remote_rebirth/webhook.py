@@ -38,6 +38,7 @@ from .const import (
     EVENT_BUTTON_PRESSED,
     WEBHOOK_ID_PREFIX,
 )
+from .entry_updates import async_update_entry_without_reload
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -361,16 +362,7 @@ def async_finalize_webhook_migration(hass: HomeAssistant, entry: ConfigEntry) ->
             _LOGGER.debug("Désenregistrement de l'ancien webhook %s ignoré : %s", legacy_id, err)
 
     new_data = {k: v for k, v in entry.data.items() if k != CONF_LEGACY_WEBHOOK_PENDING}
-    config_entries = getattr(hass, "config_entries", None)
-    if config_entries is not None and hasattr(config_entries, "async_update_entry"):
-        # Mise à jour de entry.data uniquement : l'écouteur d'options ne doit pas recharger l'intégration
-        runtime_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
-        if isinstance(runtime_data, dict) and isinstance(runtime_data.get("_options_at_setup"), dict):
-            # Options du setup (et non actuelles) : un changement d'options concurrent recharge toujours
-            runtime_data["_skip_reload_if_options"] = runtime_data["_options_at_setup"]
-        config_entries.async_update_entry(entry, data=new_data)
-    else:
-        entry.data = new_data
+    async_update_entry_without_reload(hass, entry, data=new_data)
     _LOGGER.info(
         "Boutons re-provisionnés avec l'URL secrète : ancien webhook %s définitivement retiré",
         legacy_id,
