@@ -59,6 +59,8 @@ class MockSmartRemoteServer:
         self.force_auth_error_next_api: bool = False
         self.last_api_request_data: dict | None = None
         self.lua_steps_called: list[str] = []
+        # Boutons Webhook ajoutés par l'assistant Lua (nom, URL et corps de requête)
+        self.lua_webhook_buttons: list[dict[str, str]] = []
         self.serial_number: str = "a06fe048b48b260139"
         self.pin: str = "123-45-678"
         self.salt: bytes = b"\x11" * 16
@@ -530,6 +532,10 @@ class MockSmartRemoteServer:
         data = json.loads(body.decode("utf-8")) if body else {}
         state = data.get("state", "connect")
         self.lua_steps_called.append(state)
+        if state == "post_advanced_add_edit":
+            self.lua_webhook_buttons.append(
+                {key: str(data.get(key, "")) for key in ("name", "url", "body")}
+            )
         if state == "done":
             if not any(
                 str(item.get("id", "")).startswith("sevenhugs.control.webhooks:")
