@@ -104,3 +104,19 @@ python3 -m unittest tests/test_e2e_phase4.py
 # Exécution de la suite complète du projet (toutes phases confondues)
 python3 -m unittest discover tests
 ```
+
+### Tests contre un vrai Home Assistant (`tests_ha/`)
+
+La suite historique de `tests/` remplace les modules `homeassistant` par le faux HA de `tests/ha_mock.py`.
+Les tests de `tests_ha/` tournent, eux, contre un vrai Home Assistant fourni par
+`pytest-homeassistant-custom-component`, dans un processus séparé (les deux sont incompatibles dans
+un même processus). Le faux appareil `tests/mock_remote.py`, qui parle le vrai protocole, sert aux deux.
+Les nouveaux tests des parties liées à Home Assistant (flux de configuration, setup, options, webhook,
+services) vont dans `tests_ha/`.
+
+```bash
+# Python 3.14 requis
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements_test.txt
+.venv/bin/python -m pytest
+```

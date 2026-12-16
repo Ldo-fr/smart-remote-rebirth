@@ -184,12 +184,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
     target_host = f"{host}:{port}" if port and port != 80 else host
 
-    # ClientSession asynchrone dédiée managed par Home Assistant
-    session = async_create_clientsession(
-        hass,
-        verify_ssl=False,
-        auto_cleanup=False,
-    )
+    # ClientSession dédiée : Home Assistant la détache lui-même au déchargement de l'entrée
+    # et à son arrêt (auto_cleanup), sans fermer le connecteur qu'il partage entre sessions.
+    session = async_create_clientsession(hass, verify_ssl=False)
 
     client = AsyncSmartRemoteClient(
         host=target_host,
@@ -390,11 +387,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if client and hasattr(client, "close"):
             await client.close()
 
+        # Une session créée par Home Assistant ne se ferme pas (close() est neutralisé et signalé
+        # comme un mauvais usage) : on la détache de son connecteur partagé.
         session = getattr(data, "session", data.get("session") if isinstance(data, dict) else None)
-        if session and hasattr(session, "close"):
-            close_res = session.close()
-            if asyncio.iscoroutine(close_res):
-                await close_res
+        if session is not None and hasattr(session, "detach"):
+            session.detach()
 
     # 4. Réinitialisation explicite de runtime_data
     if hasattr(entry, "runtime_data"):

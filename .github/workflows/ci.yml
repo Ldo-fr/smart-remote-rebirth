@@ -80,6 +80,29 @@ jobs:
         run: |
           python -m unittest discover tests
 
+  test-ha:
+    name: Run Tests on real Home Assistant
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements_test.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements_test.txt
+
+      - name: Run test suite
+        run: |
+          python -m pytest
+
   hacs:
     name: HACS / Marketplace Validation
     runs-on: ubuntu-latest

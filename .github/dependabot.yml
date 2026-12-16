@@ -1,4 +1,4 @@
-# Mises à jour automatiques des actions GitHub (versions figées par SHA dans les workflows)
+# Mises à jour automatiques des actions GitHub et du Home Assistant utilisé par tests_ha/
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,3 +7,11 @@ updates:
       interval: monthly
     commit-message:
       prefix: ci
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: test
+    allow:
+      - dependency-name: pytest-homeassistant-custom-component

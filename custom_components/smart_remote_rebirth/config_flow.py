@@ -108,7 +108,21 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.salt: bytes = b""
         self.b_bytes: bytes = b""
         self._pair_client: AsyncSmartRemoteClient | None = None
+        self._pair_session: aiohttp.ClientSession | None = None
         self._reauth_entry: config_entries.ConfigEntry | None = None
+
+    @callback
+    def async_remove(self) -> None:
+        """Libère la session d'appairage si le flux est abandonné avant sa fin."""
+        if self._pair_client is not None or self._pair_session is not None:
+            self.hass.async_create_task(self._async_close_pair_client())
+
+    async def _async_close_pair_client(self) -> None:
+        """Ferme le client d'appairage et la session HTTP dédiée créée pour lui."""
+        client, session = self._pair_client, self._pair_session
+        self._pair_client = None
+        self._pair_session = None
+        await _async_close_client_and_session(client, session)
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Étape manuelle de saisie de l'hôte et du port."""
@@ -203,7 +217,9 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 # Requête M1 tolérant les ~16s de calcul du microcontrôleur sans bloquer l'Event Loop
                 salt, b_bytes = await client.async_pair_setup_m1()
+                await self._async_close_pair_client()  # Appairage relancé : libère le précédent
                 self._pair_client = client
+                self._pair_session = session
                 self.salt = salt
                 self.b_bytes = b_bytes
                 return await self.async_step_pair_pin()
@@ -216,16 +232,16 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = ERROR_TIMEOUT_CONNECT
                 else:
                     errors["base"] = ERROR_CANNOT_CONNECT
-                await client.close()
+                await _async_close_client_and_session(client, session)
 
             except TimeoutError:
                 errors["base"] = ERROR_TIMEOUT_CONNECT
-                await client.close()
+                await _async_close_client_and_session(client, session)
 
             except Exception as err:
                 _LOGGER.exception("Erreur inattendue lors de pair_setup_m1: %s", err)
                 errors["base"] = ERROR_PAIRING_FAILED
-                await client.close()
+                await _async_close_client_and_session(client, session)
 
         return self.async_show_form(
             step_id="pair_init",
@@ -315,9 +331,8 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_MIN_API_VERSION: keys.get(CONF_MIN_API_VERSION, self._pair_client.min_api_version),
                 }
 
-                # Fermeture du client temporaire de jumelage
-                await self._pair_client.close()
-                self._pair_client = None
+                # Fermeture du client temporaire de jumelage et de sa session HTTP
+                await self._async_close_pair_client()
 
                 # Inscription conditionnelle dans le Device Registry de Home Assistant
                 try:
@@ -362,9 +377,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
 
             except AbortFlow:
-                if self._pair_client:
-                    await self._pair_client.close()
-                    self._pair_client = None
+                await self._async_close_pair_client()
                 raise
             except SevenhugsAuthError as err:
                 _LOGGER.warning("Authentification refusée lors de pair_pin: %s", err)
@@ -483,7 +496,23 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # Si le périphérique a été réinitialisé ou les clés diffèrent, on n'invalide pas par défaut
             return True
         finally:
-            await client.close()
+            await _async_close_client_and_session(client, session)
+
+
+async def _async_close_client_and_session(
+    client: AsyncSmartRemoteClient | None,
+    session: aiohttp.ClientSession | None,
+) -> None:
+    """Ferme un client temporaire du flux de configuration et libère sa session dédiée.
+
+    ``AsyncSmartRemoteClient.close`` ne touche pas à la session. Celles du flux sont créées avec
+    ``auto_cleanup=False`` (aucune entrée ne les porte) : Home Assistant ne les libère pas, et
+    neutralise leur ``close()``. ``detach()`` les libère sans fermer le connecteur qu'il partage.
+    """
+    if client is not None:
+        await client.close()
+    if session is not None:
+        session.detach()
 
 
 class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
