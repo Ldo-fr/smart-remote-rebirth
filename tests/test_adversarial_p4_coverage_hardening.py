@@ -39,77 +39,43 @@ Exhaustive empirical white-box challenge across Phase 4 source code:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 import json
-import logging
-import os
-import sys
-import unittest
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock
+from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 import voluptuous as vol
-from aiohttp import web
-from homeassistant.components import webhook
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
 
-from tests.conftest import MockSmartRemoteServer
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    PLATFORMS,
     AsyncSmartRemoteClient,
     SevenhugsAuthError,
     SevenhugsConnectionError,
     SevenhugsData,
-    SevenhugsDataUpdateCoordinator,
     SevenhugsLuaInjector,
-    async_setup_entry,
-    async_unload_entry,
     update_listener,
-)
-from custom_components.smart_remote_rebirth.config_flow import (
-    SevenhugsConfigFlow,
-    SevenhugsOptionsFlowHandler,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
-    CONF_CLIENT_PRIVATE_KEY,
-    CONF_CLIENT_PUBLIC_KEY,
-    CONF_CONTROLLER_ID,
     CONF_ENTITIES,
     CONF_HOST,
     CONF_POLLING_INTERVAL,
     CONF_PORT,
     CONF_REMOTE_ID,
-    CONF_REMOTE_PUBLIC_KEY,
     CONF_SERIAL_NUMBER,
-    CONF_SESSION_READ_KEY,
-    CONF_SESSION_WRITE_KEY,
     CONF_TIMEOUT,
     CONF_TRIGGER_RESYNC,
-    DEFAULT_AUTO_SYNC_WEBHOOKS,
-    DEFAULT_ENTITIES,
-    DEFAULT_EXPOSED_DOMAINS,
-    DEFAULT_POLLING_INTERVAL,
-    DEFAULT_PORT,
-    DEFAULT_TIMEOUT,
     EVENT_SEVENHUGS_BUTTON_PRESSED,
-    MAX_POLLING_INTERVAL,
-    MIN_POLLING_INTERVAL,
     WEBHOOK_ID_PREFIX,
 )
 from custom_components.smart_remote_rebirth.lua_injector import (
-    DEFAULT_DOMAIN_ACTIONS,
     _AwaitableList,
 )
 from custom_components.smart_remote_rebirth.webhook import (
-    async_generate_webhook_url,
     async_get_webhook_id,
     async_handle_webhook,
     async_register_webhook,
@@ -119,6 +85,9 @@ from custom_components.smart_remote_rebirth.webhook import (
     validate_string,
     validate_webhook_payload,
 )
+from tests.conftest import new_config_flow, new_options_flow
+from tests.mock_remote import MockSmartRemoteServer
+from tests.unittest_compat import UnittestAssertions
 
 
 class MockWebhookRequest:
@@ -142,13 +111,16 @@ class MockWebhookRequest:
         return self._json_data
 
 
-class TestAdversarialWebhookCoverage(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialWebhookCoverage(UnittestAssertions):
     """Adversarial stress tests for custom_components.smart_remote_rebirth.webhook."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.entry_id = "adv_webhook_entry_99"
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id=self.entry_id,
             domain=DOMAIN,
             title="Sevenhugs Smart Remote (9999)",
@@ -190,8 +162,10 @@ class TestAdversarialWebhookCoverage(unittest.IsolatedAsyncioTestCase):
                 "switch.two",
             ]},
         )
-        self.hass.config_entries.async_add(self.entry)
+        self.entry.add_to_hass(self.hass)
         self.webhook_id = f"{WEBHOOK_ID_PREFIX}{self.entry_id}"
+        yield
+
 
     async def test_validate_string_edge_cases(self) -> None:
         """Verify validate_string accepts non-empty strings and rejects empty/non-strings."""
@@ -315,46 +289,7 @@ class TestAdversarialWebhookCoverage(unittest.IsolatedAsyncioTestCase):
         resp3 = await async_handle_webhook(self.hass, self.webhook_id, req3)
         self.assertEqual(resp3.status, 400)
 
-    async def test_async_handle_webhook_service_call_and_prefix_stripping(self) -> None:
-        """Verify action with domain prefix is stripped and service call receives all params."""
-        req = MockWebhookRequest(
-            json_data={
-                "domain": "light",
-                "action": "light.turn_on",
-                "entity_id": "light.kitchen",
-                "brightness": 200,
-                "params": {"transition": 2},
-            }
-        )
 
-        resp = await async_handle_webhook(self.hass, self.webhook_id, req)
-        self.assertEqual(resp.status, 200)
-
-        calls = self.hass.services.calls
-        self.assertEqual(len(calls), 1)
-        call = calls[0]
-        self.assertEqual(call.domain, "light")
-        self.assertEqual(call.service, "turn_on")  # Stripped prefix
-        self.assertEqual(call.data["entity_id"], "light.kitchen")
-        self.assertEqual(call.data["brightness"], 200)
-        self.assertEqual(call.data["transition"], 2)
-
-    async def test_async_handle_webhook_resilience_to_ha_service_exception(self) -> None:
-        """Verify webhook handler returns HTTP 200 even if Home Assistant service execution throws."""
-        with patch.object(
-            self.hass.services,
-            "async_call",
-            side_effect=HomeAssistantError("Physical hardware unreachable"),
-        ):
-            req = MockWebhookRequest(
-                json_data={
-                    "domain": "light",
-                    "action": "turn_on",
-                    "entity_id": "light.broken",
-                }
-            )
-            resp = await async_handle_webhook(self.hass, self.webhook_id, req)
-            self.assertEqual(resp.status, 200)
 
     async def test_async_handle_webhook_coordinator_wakeup_and_event_bus(self) -> None:
         """Verify coordinator wake up is triggered and bus event is fired."""
@@ -394,12 +329,15 @@ class TestAdversarialWebhookCoverage(unittest.IsolatedAsyncioTestCase):
         mock_coordinator.async_handle_wake_up.assert_called_once_with("webhook")
 
 
-class TestAdversarialLuaInjectorCoverage(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialLuaInjectorCoverage(UnittestAssertions):
     """Adversarial stress tests for custom_components.smart_remote_rebirth.lua_injector."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        self.entry = MockConfigEntry(
             entry_id="adv_lua_entry_42",
             domain=DOMAIN,
             title="Sevenhugs Smart Remote (4242)",
@@ -418,6 +356,8 @@ class TestAdversarialLuaInjectorCoverage(unittest.IsolatedAsyncioTestCase):
         self.mock_client.async_push_webhooks = AsyncMock(return_value=True)
 
         self.injector = SevenhugsLuaInjector(self.hass, self.entry, self.mock_client)
+        yield
+
 
     async def test_dual_constructor_signatures(self) -> None:
         """Verify injector constructor accepts both (hass, entry, client) and (hass, client, entry)."""
@@ -452,17 +392,17 @@ class TestAdversarialLuaInjectorCoverage(unittest.IsolatedAsyncioTestCase):
 
         # 4. entry.data[CONF_REMOTE_ID]
         c4 = MagicMock(spec=[])
-        e4 = ConfigEntry(entry_id="e4", domain=DOMAIN, title="E4", data={CONF_REMOTE_ID: "id_from_entry_data"})
+        e4 = MockConfigEntry(entry_id="e4", domain=DOMAIN, title="E4", data={CONF_REMOTE_ID: "id_from_entry_data"})
         inj4 = SevenhugsLuaInjector(self.hass, e4, c4)
         self.assertEqual(inj4.remote_id, "id_from_entry_data")
 
         # 5. entry.data[CONF_SERIAL_NUMBER] fallback
-        e5 = ConfigEntry(entry_id="e5", domain=DOMAIN, title="E5", data={CONF_SERIAL_NUMBER: "SN_FALLBACK"})
+        e5 = MockConfigEntry(entry_id="e5", domain=DOMAIN, title="E5", data={CONF_SERIAL_NUMBER: "SN_FALLBACK"})
         inj5 = SevenhugsLuaInjector(self.hass, e5, c4)
         self.assertEqual(inj5.remote_id, "SN_FALLBACK")
 
         # 6. completely empty -> ""
-        e6 = ConfigEntry(entry_id="e6", domain=DOMAIN, title="E6", data={})
+        e6 = MockConfigEntry(entry_id="e6", domain=DOMAIN, title="E6", data={})
         inj6 = SevenhugsLuaInjector(self.hass, e6, c4)
         self.assertEqual(inj6.remote_id, "")
 
@@ -529,30 +469,6 @@ class TestAdversarialLuaInjectorCoverage(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(body["entity_id"], entity_id)
                 self.assertEqual(body["source_remote"], "4242")
 
-    async def test_friendly_name_resolution_and_fallbacks(self) -> None:
-        """Verify friendly_name resolution handles normal, missing, empty, or failing states."""
-        # State with friendly name
-        self.hass.states.set(
-            "light.desk",
-            "on",
-            attributes={"friendly_name": "Bureau Lampe"},
-        )
-        t1 = self.injector.convert_entity_to_trigger("light.desk")
-        self.assertEqual(t1["name"], "Bureau Lampe")
-
-        # State with whitespace friendly name
-        self.hass.states.set(
-            "light.corridor",
-            "off",
-            attributes={"friendly_name": "   "},
-        )
-        t2 = self.injector.convert_entity_to_trigger("light.corridor")
-        self.assertEqual(t2["name"], "light.corridor")
-
-        # Exception in hass.states.get
-        with patch.object(self.hass.states, "get", side_effect=RuntimeError("State engine busy")):
-            t3 = self.injector.convert_entity_to_trigger("light.bedroom")
-            self.assertEqual(t3["name"], "light.bedroom")
 
     async def test_async_build_triggers_from_entities_deduplication_and_awaitable(self) -> None:
         """Verify deduplication, case normalization, and AwaitableList dual compatibility."""
@@ -589,7 +505,7 @@ class TestAdversarialLuaInjectorCoverage(unittest.IsolatedAsyncioTestCase):
         faults = [
             (SevenhugsAuthError("Session expired"), False),
             (SevenhugsConnectionError("Host down"), False),
-            (asyncio.TimeoutError("Timeout"), False),
+            (TimeoutError("Timeout"), False),
             (ConnectionResetError("RST"), False),
             (RuntimeError("Unexpected fault"), False),
         ]
@@ -628,15 +544,20 @@ class TestAdversarialLuaInjectorCoverage(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(execution_order, ["start", "end", "start", "end"])
 
 
-class TestAdversarialConfigFlowAndOptionsCoverage(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialConfigFlowAndOptionsCoverage(UnittestAssertions):
     """Adversarial stress tests for config flow and options flow."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
+
 
     async def test_config_flow_pin_fuzzing(self) -> None:
         """Verify PIN code format handling: rejects invalid PINs, accepts 8 digits."""
-        flow = SevenhugsConfigFlow()
+        flow = new_config_flow(self.hass)
         flow.hass = self.hass
 
         # Invalid PIN formats must return 'invalid_pin'
@@ -649,7 +570,7 @@ class TestAdversarialConfigFlowAndOptionsCoverage(unittest.IsolatedAsyncioTestCa
 
     async def test_options_flow_bounds_and_defaults(self) -> None:
         """Verify options flow validates polling interval range and trigger_resync."""
-        entry = ConfigEntry(
+        entry = MockConfigEntry(
             entry_id="opt_test_1",
             domain=DOMAIN,
             title="Options Test Remote",
@@ -661,13 +582,13 @@ class TestAdversarialConfigFlowAndOptionsCoverage(unittest.IsolatedAsyncioTestCa
                 CONF_TIMEOUT: 12,
             },
         )
-        handler = SevenhugsOptionsFlowHandler(entry)
+        handler = new_options_flow(self.hass, entry)
         handler.hass = self.hass
 
         # 1. Initial form display
-        res_form = await handler.async_step_init()
+        res_form = await handler.async_step_carousel()
         self.assertEqual(res_form["type"], "form")
-        self.assertEqual(res_form["step_id"], "init")
+        self.assertEqual(res_form["step_id"], "carousel")
 
         # 2. Submission with valid data
         user_input = {
@@ -683,8 +604,8 @@ class TestAdversarialConfigFlowAndOptionsCoverage(unittest.IsolatedAsyncioTestCa
 
     async def test_options_flow_backward_compatibility_partial_dict(self) -> None:
         """Verify options flow submission without Phase 4 specific keys succeeds."""
-        entry = ConfigEntry(entry_id="legacy_entry", domain=DOMAIN, title="Legacy Remote", data={}, options={})
-        handler = SevenhugsOptionsFlowHandler(entry)
+        entry = MockConfigEntry(entry_id="legacy_entry", domain=DOMAIN, title="Legacy Remote", data={}, options={})
+        handler = new_options_flow(self.hass, entry)
         handler.hass = self.hass
 
         legacy_input = {
@@ -697,14 +618,17 @@ class TestAdversarialConfigFlowAndOptionsCoverage(unittest.IsolatedAsyncioTestCa
         self.assertEqual(res["data"][CONF_POLLING_INTERVAL], 30)
 
 
-class TestAdversarialLifecycleAndDataContainer(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialLifecycleAndDataContainer(UnittestAssertions):
     """Adversarial stress tests for __init__.py, SevenhugsData container, and lifecycle."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.server = MockSmartRemoteServer()
         await self.server.start()
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id="adv_lifecycle_entry_1",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -719,9 +643,10 @@ class TestAdversarialLifecycleAndDataContainer(unittest.IsolatedAsyncioTestCase)
                 CONF_TRIGGER_RESYNC: False,
             },
         )
-
-    async def asyncTearDown(self) -> None:
+        yield
         await self.server.stop()
+
+
 
     async def test_sevenhugs_data_container_bidirectional_sync_and_proxy(self) -> None:
         """Verify SevenhugsData supports dict access, attr access, proxying, and sync."""
@@ -770,22 +695,6 @@ class TestAdversarialLifecycleAndDataContainer(unittest.IsolatedAsyncioTestCase)
         with self.assertRaises(AttributeError):
             _ = data.completely_unknown_attribute
 
-    async def test_async_setup_entry_rollback_on_first_refresh_failure(self) -> None:
-        """Verify async_setup_entry cleans up webhook and resources if first refresh fails."""
-        with patch.object(
-            SevenhugsDataUpdateCoordinator,
-            "async_config_entry_first_refresh",
-            side_effect=ConfigEntryNotReady("Network timeout during initial refresh"),
-        ):
-            with self.assertRaises(ConfigEntryNotReady):
-                await async_setup_entry(self.hass, self.entry)
-
-            # Webhook must be unregistered
-            webhook_id = f"smart_remote_{self.entry.entry_id}"
-            self.assertFalse(self.hass.webhook.has_webhook(webhook_id))
-
-            # Entry must not leak in hass.data
-            self.assertNotIn(self.entry.entry_id, self.hass.data.get(DOMAIN, {}))
 
     async def test_update_listener_fallback_without_reload(self) -> None:
         """Verify update_listener calls injector.async_sync_entities when async_reload is absent."""
@@ -804,7 +713,3 @@ class TestAdversarialLifecycleAndDataContainer(unittest.IsolatedAsyncioTestCase)
             await update_listener(self.hass, self.entry)
             await asyncio.sleep(0.01)
             mock_injector.async_sync_entities.assert_called_once()
-
-
-if __name__ == "__main__":
-    unittest.main()

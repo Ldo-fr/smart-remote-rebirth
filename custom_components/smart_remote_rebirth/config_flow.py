@@ -9,26 +9,15 @@ from typing import Any
 
 import aiohttp
 from homeassistant import config_entries
-import voluptuous as vol
-
-try:
-    from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-except (ImportError, ModuleNotFoundError):
-    from homeassistant.components.zeroconf import ZeroconfServiceInfo
-
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import AbortFlow, FlowResult
-
-try:
-    from homeassistant.data_entry_flow import section as ha_section
-except ImportError:
-    ha_section = None  # type: ignore[assignment]
-
+from homeassistant.data_entry_flow import AbortFlow, FlowResult, section as ha_section
 from homeassistant.helpers import device_registry as dr, selector
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+import voluptuous as vol
 
 from .client import AsyncSmartRemoteClient, SevenhugsAuthError, SevenhugsConnectionError
 from .const import (
@@ -700,36 +689,33 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None:
             return await self.async_step_carousel(user_input)
 
-        if ha_section is not None:
-            customizable_devices = [
-                opt
-                for opt in self._get_remote_carousel_options(exclude_webhooks=True)
-                if not opt["value"].startswith("sevenhugs.control.webhooks:")
-            ]
-            hass_cfg = getattr(getattr(self, "hass", None), "config", None)
-            lang = str(getattr(hass_cfg, "language", "fr") or "fr").lower()
-            is_fr = lang.startswith("fr")
+        customizable_devices = [
+            opt
+            for opt in self._get_remote_carousel_options(exclude_webhooks=True)
+            if not opt["value"].startswith("sevenhugs.control.webhooks:")
+        ]
+        hass_cfg = getattr(getattr(self, "hass", None), "config", None)
+        lang = str(getattr(hass_cfg, "language", "fr") or "fr").lower()
+        is_fr = lang.startswith("fr")
 
-            menu_options: dict[str, str] = {
-                "carousel": (
-                    "🏠 Carrousel & Entités Home Assistant (Ordre, ajouts, suppressions)"
-                    if is_fr
-                    else "🏠 Carousel & Home Assistant Entities (Order, add, remove)"
-                ),
-            }
-            self._menu_device_map.clear()
-            for idx, opt in enumerate(customizable_devices):
-                self._menu_device_map[idx] = opt["value"]
-                clean_label = opt["label"].replace("📟 ", "")
-                prefix = "🎨 Personnaliser : " if is_fr else "🎨 Customize: "
-                menu_options[f"custom_device_{idx}"] = f"{prefix}{clean_label}"
+        menu_options: dict[str, str] = {
+            "carousel": (
+                "🏠 Carrousel & Entités Home Assistant (Ordre, ajouts, suppressions)"
+                if is_fr
+                else "🏠 Carousel & Home Assistant Entities (Order, add, remove)"
+            ),
+        }
+        self._menu_device_map.clear()
+        for idx, opt in enumerate(customizable_devices):
+            self._menu_device_map[idx] = opt["value"]
+            clean_label = opt["label"].replace("📟 ", "")
+            prefix = "🎨 Personnaliser : " if is_fr else "🎨 Customize: "
+            menu_options[f"custom_device_{idx}"] = f"{prefix}{clean_label}"
 
-            return self.async_show_menu(
-                step_id="init",
-                menu_options=menu_options,
-            )
-
-        return await self._async_render_carousel_form(step_id="init")
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=menu_options,
+        )
 
     async def async_step_carousel(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Formulaire dédié à la gestion des entités HA, de l'ordre du carrousel et des paramètres avancés."""
@@ -828,10 +814,6 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         )
         raw_timeout = options.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)
         default_timeout = raw_timeout if isinstance(raw_timeout, int) and raw_timeout > 0 else DEFAULT_TIMEOUT
-        raw_trigger = options.get(CONF_TRIGGER_RESYNC, False)
-        default_trigger = raw_trigger if isinstance(raw_trigger, bool) else False
-        raw_auto_sync = options.get(CONF_AUTO_SYNC_WEBHOOKS, DEFAULT_AUTO_SYNC_WEBHOOKS)
-        default_auto_sync = raw_auto_sync if isinstance(raw_auto_sync, bool) else DEFAULT_AUTO_SYNC_WEBHOOKS
         raw_wh_name = options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME)
         default_wh_name = (
             raw_wh_name.strip()
@@ -841,99 +823,43 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         raw_pin_first = options.get(CONF_PIN_HA_FIRST, DEFAULT_PIN_HA_FIRST)
         default_pin_first = raw_pin_first if isinstance(raw_pin_first, bool) else DEFAULT_PIN_HA_FIRST
 
-        unified_selector = (
-            selector.SelectSelector(
+        data_schema = vol.Schema({
+            vol.Optional(
+                CONF_ENTITIES,
+                default=default_selected,
+            ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=unified_options,
                     multiple=True,
                     custom_value=True,
                     mode=dropdown_mode,
                 )
-            )
-            if unified_options
-            else selector.EntitySelector(
-                selector.EntitySelectorConfig(
-                    multiple=True,
-                    domain=list(DEFAULT_EXPOSED_DOMAINS),
-                )
-            )
-        )
-
-        if ha_section is not None:
-            data_schema = vol.Schema({
-                vol.Optional(
-                    CONF_ENTITIES,
-                    default=default_selected,
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=unified_options,
-                        multiple=True,
-                        custom_value=True,
-                        mode=dropdown_mode,
-                    )
-                ),
-                vol.Optional("advanced_settings"): ha_section(
-                    vol.Schema({
-                        vol.Optional(
-                            CONF_WEBHOOK_SCREEN_NAME,
-                            default=default_wh_name,
-                        ): str,
-                        vol.Optional(
-                            CONF_PIN_HA_FIRST,
-                            default=default_pin_first,
-                        ): bool,
-                        vol.Optional(
-                            CONF_POLLING_INTERVAL,
-                            default=default_polling,
-                        ): vol.All(
-                            vol.Coerce(int),
-                            vol.Range(min=MIN_POLLING_INTERVAL, max=MAX_POLLING_INTERVAL),
-                        ),
-                        vol.Optional(
-                            CONF_TIMEOUT,
-                            default=default_timeout,
-                        ): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
-                    }),
-                    {"collapsed": True},
-                ),
-            })
-        else:
-            data_schema = vol.Schema({
-                vol.Optional(
-                    CONF_ENTITIES,
-                    default=default_selected,
-                ): unified_selector,
-                vol.Optional(
-                    CONF_DELETE_DEVICES,
-                    default=[],
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=remote_options,
-                        multiple=True,
-                        custom_value=True,
-                        mode=dropdown_mode,
-                    )
-                ),
-                vol.Optional(
-                    CONF_TRIGGER_RESYNC,
-                    default=default_trigger,
-                ): selector.BooleanSelector() if hasattr(selector, "BooleanSelector") else bool,
-                vol.Optional(
-                    CONF_POLLING_INTERVAL,
-                    default=default_polling,
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_POLLING_INTERVAL, max=MAX_POLLING_INTERVAL),
-                ),
-                vol.Optional(
-                    CONF_AUTO_SYNC_WEBHOOKS,
-                    default=default_auto_sync,
-                ): bool,
-                vol.Optional(
-                    CONF_TIMEOUT,
-                    default=default_timeout,
-                ): int,
-            })
+            ),
+            vol.Optional("advanced_settings"): ha_section(
+                vol.Schema({
+                    vol.Optional(
+                        CONF_WEBHOOK_SCREEN_NAME,
+                        default=default_wh_name,
+                    ): str,
+                    vol.Optional(
+                        CONF_PIN_HA_FIRST,
+                        default=default_pin_first,
+                    ): bool,
+                    vol.Optional(
+                        CONF_POLLING_INTERVAL,
+                        default=default_polling,
+                    ): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(min=MIN_POLLING_INTERVAL, max=MAX_POLLING_INTERVAL),
+                    ),
+                    vol.Optional(
+                        CONF_TIMEOUT,
+                        default=default_timeout,
+                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
+                }),
+                {"collapsed": True},
+            ),
+        })
 
         return self.async_show_form(
             step_id=step_id,

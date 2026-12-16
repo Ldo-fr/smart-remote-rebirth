@@ -17,64 +17,29 @@ import json
 import logging
 from typing import Any
 
-try:
-    import aiohttp
-except ImportError:
-    class _AiohttpModule:
-        ClientError = Exception
-    aiohttp = _AiohttpModule()  # type: ignore[assignment]
+import aiohttp
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
 
-try:
-    from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant, State
-except ImportError:
-    ConfigEntry = Any  # type: ignore[misc,assignment]
-    HomeAssistant = Any  # type: ignore[misc,assignment]
-    State = Any  # type: ignore[misc,assignment]
-
-try:
-    from .client import (
-        AsyncSmartRemoteClient,
-        SevenhugsAuthError,
-        SevenhugsConnectionError,
-    )
-    from .const import (
-        CONF_CAROUSEL_ORDER,
-        CONF_ENTITIES,
-        CONF_PIN_HA_FIRST,
-        CONF_REMOTE_ID,
-        CONF_SERIAL_NUMBER,
-        CONF_TRIGGER_RESYNC,
-        CONF_WEBHOOK_SCREEN_NAME,
-        DEFAULT_PIN_HA_FIRST,
-        DEFAULT_WEBHOOK_SCREEN_NAME,
-        DOMAIN,
-    )
-    from .entry_updates import async_clear_one_shot_options
-    from .webhook import async_finalize_webhook_migration, async_generate_webhook_url
-except (ImportError, ValueError):
-    from custom_components.smart_remote_rebirth.client import (
-        AsyncSmartRemoteClient,
-        SevenhugsAuthError,
-        SevenhugsConnectionError,
-    )
-    from custom_components.smart_remote_rebirth.const import (
-        CONF_CAROUSEL_ORDER,
-        CONF_ENTITIES,
-        CONF_PIN_HA_FIRST,
-        CONF_REMOTE_ID,
-        CONF_SERIAL_NUMBER,
-        CONF_TRIGGER_RESYNC,
-        CONF_WEBHOOK_SCREEN_NAME,
-        DEFAULT_PIN_HA_FIRST,
-        DEFAULT_WEBHOOK_SCREEN_NAME,
-        DOMAIN,
-    )
-    from custom_components.smart_remote_rebirth.entry_updates import async_clear_one_shot_options
-    from custom_components.smart_remote_rebirth.webhook import (
-        async_finalize_webhook_migration,
-        async_generate_webhook_url,
-    )
+from .client import (
+    AsyncSmartRemoteClient,
+    SevenhugsAuthError,
+    SevenhugsConnectionError,
+)
+from .const import (
+    CONF_CAROUSEL_ORDER,
+    CONF_ENTITIES,
+    CONF_PIN_HA_FIRST,
+    CONF_REMOTE_ID,
+    CONF_SERIAL_NUMBER,
+    CONF_TRIGGER_RESYNC,
+    CONF_WEBHOOK_SCREEN_NAME,
+    DEFAULT_PIN_HA_FIRST,
+    DEFAULT_WEBHOOK_SCREEN_NAME,
+    DOMAIN,
+)
+from .entry_updates import async_clear_one_shot_options
+from .webhook import async_finalize_webhook_migration, async_generate_webhook_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,7 +50,7 @@ _NETWORK_ERRORS: tuple[type[Exception], ...] = (
     asyncio.TimeoutError,
     ConnectionError,
     OSError,
-    getattr(aiohttp, "ClientError", Exception),
+    aiohttp.ClientError,
 )
 
 # Mappage par défaut des domaines vers l'action de service Home Assistant

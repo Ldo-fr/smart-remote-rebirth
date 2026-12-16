@@ -1,0 +1,155 @@
+"""Coordinateur, capteur de connectivité et boutons de diagnostic dans un vrai Home Assistant."""
+
+from __future__ import annotations
+
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+import pytest
+
+from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, DOMAIN
+from tests.conftest import async_set_options
+from tests.mock_remote import MockSmartRemoteServer
+
+
+def _entity_id(hass: HomeAssistant, entry: ConfigEntry, key: str) -> str:
+    """entity_id d'une entité de l'intégration à partir de sa clé (connectivity, ping, ...)."""
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.unique_id.endswith(f"_{key}"):
+            return entity.entity_id
+    raise AssertionError(f"aucune entité {key!r}")
+
+
+def _coordinator(hass: HomeAssistant, entry: ConfigEntry):
+    return hass.data[DOMAIN][entry.entry_id].coordinator
+
+
+async def _refresh(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await _coordinator(hass, entry).async_refresh()
+    await hass.async_block_till_done()
+
+
+async def _press(hass: HomeAssistant, entity_id: str) -> None:
+    await hass.services.async_call("button", "press", {"entity_id": entity_id}, blocking=True)
+
+
+async def test_sleeping_remote_stays_connected_until_three_failures(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    """La télécommande s'endort souvent : deux sondages manqués ne la déclarent pas déconnectée."""
+    connectivity = _entity_id(hass, loaded_entry, "connectivity")
+    ping = _entity_id(hass, loaded_entry, "ping")
+    port = remote.port
+    await remote.stop()
+
+    for failures in (1, 2):
+        await _refresh(hass, loaded_entry)
+        state = hass.states.get(connectivity)
+        assert state.state == "on", failures
+        assert state.attributes["consecutive_failures"] == failures
+        assert hass.states.get(ping).state != "unavailable"
+
+    await _refresh(hass, loaded_entry)
+    assert hass.states.get(connectivity).state == "off"
+    assert hass.states.get(ping).state == "unavailable"
+
+    # Réveil : le sondage suivant la retrouve
+    await remote.start(port)
+    await _refresh(hass, loaded_entry)
+    assert hass.states.get(connectivity).state == "on"
+    assert hass.states.get(connectivity).attributes["consecutive_failures"] == 0
+    assert hass.states.get(ping).state != "unavailable"
+
+
+async def test_buttons_are_pushed_again_when_the_remote_wakes_up(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    """Une synchronisation des boutons ratée (télécommande endormie) est relancée à son réveil."""
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
+    port = remote.port
+    await remote.stop()
+
+    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    # Rechargement pendant le sommeil : le setup échoue puis réessaiera
+    assert loaded_entry.state is ConfigEntryState.SETUP_RETRY
+
+    await remote.start(port)
+    await hass.config_entries.async_reload(loaded_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert loaded_entry.state is ConfigEntryState.LOADED
+    assert [button["name"] for button in remote.lua_webhook_buttons] == ["Cuisine"]
+
+
+async def test_failed_sync_is_retried_on_reconnection(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
+    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    injector = hass.data[DOMAIN][loaded_entry.entry_id].injector
+    port = remote.port
+    await remote.stop()
+    remote.lua_webhook_buttons.clear()
+
+    assert await injector.async_sync_entities() is False
+    assert injector.pending_resync is True
+    await _refresh(hass, loaded_entry)  # Échec de sondage pendant le sommeil
+
+    await remote.start(port)
+    await _refresh(hass, loaded_entry)  # Sondage réussi après un échec : la synchro en attente repart
+    await hass.async_block_till_done()
+
+    assert injector.pending_resync is False
+    assert [button["name"] for button in remote.lua_webhook_buttons] == ["Cuisine"]
+
+
+async def test_force_sync_button_pushes_pending_buttons(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
+    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    remote.lua_webhook_buttons.clear()
+    force_sync = _entity_id(hass, loaded_entry, "force_sync")
+
+    # Boutons déjà à jour : un appui rafraîchit l'état sans tout renvoyer
+    await _press(hass, force_sync)
+    assert remote.lua_webhook_buttons == []
+
+    # Synchronisation en attente : l'appui renvoie les boutons
+    hass.data[DOMAIN][loaded_entry.entry_id].injector._pending_resync = True  # noqa: SLF001
+    await _press(hass, force_sync)
+    assert [button["name"] for button in remote.lua_webhook_buttons] == ["Cuisine"]
+
+
+async def test_ping_and_backup_buttons(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    ping = _entity_id(hass, loaded_entry, "ping")
+    backup = _entity_id(hass, loaded_entry, "backup_config")
+
+    await _press(hass, ping)
+    await _press(hass, backup)
+    await hass.async_block_till_done()
+    assert hass.states.get(backup).attributes["last_backup_sections"] == ["devices", "components", "rooms", "settings"]
+
+    await remote.stop()
+    with pytest.raises(HomeAssistantError, match="joindre"):
+        await _press(hass, ping)
+    with pytest.raises(HomeAssistantError, match="joindre"):
+        await _press(hass, backup)
+
+
+async def test_forgotten_controller_starts_reauthentication(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    """Télécommande réinitialisée : elle ne connaît plus Home Assistant, qui demande un nouvel appairage."""
+    remote.reject_pair_verify = True
+    _coordinator(hass, loaded_entry).client._is_verified = False  # noqa: SLF001 - nouvelle connexion
+
+    await _refresh(hass, loaded_entry)
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+    assert flows[0]["context"]["entry_id"] == loaded_entry.entry_id

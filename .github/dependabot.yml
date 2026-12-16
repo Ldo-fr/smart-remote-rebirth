@@ -1,4 +1,4 @@
-# Mises à jour automatiques des actions GitHub et du Home Assistant utilisé par tests_ha/
+# Mises à jour automatiques des actions GitHub et du Home Assistant utilisé par les tests
 version: 2
 updates:
   - package-ecosystem: github-actions

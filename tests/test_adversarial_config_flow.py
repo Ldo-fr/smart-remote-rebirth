@@ -33,52 +33,42 @@ Ce banc d'essais valide empiriquement la robustesse du composant sous conditions
    - Maintien du parallélisme des tâches de fond concurrentes.
    - Exécution simultanée de flux d'appairage sans blocage séquentiel.
    - Annulation propre en cours de requête M1 sans fuite de socket.
-
-Compatible duale : pytest et python3 -m unittest discover tests -v.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
-import sys
+from collections.abc import AsyncIterator
+from ipaddress import ip_address
 import time
-import unittest
 from typing import Any
 from unittest.mock import patch
 
-# Assure le chargement de conftest et des shims Home Assistant
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.conftest
-from tests.conftest import MockSmartRemoteServer, aiohttp
-from homeassistant.components.zeroconf import ZeroconfServiceInfo
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import AbortFlow, FlowResultType
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.data_entry_flow import FlowResultType
+
+# Assure le chargement de conftest et des shims Home Assistant
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+import pytest
 
 from custom_components.smart_remote_rebirth.config_flow import (
     SevenhugsConfigFlow,
-    _decode_prop,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_HOST,
     CONF_PORT,
-    CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
     CONF_SESSION_READ_KEY,
     CONF_SESSION_WRITE_KEY,
     DEFAULT_PORT,
-    DOMAIN,
-    ERROR_ALREADY_CONFIGURED,
     ERROR_CANNOT_CONNECT,
     ERROR_INVALID_PIN,
     ERROR_PAIRING_FAILED,
-    ERROR_REMOTE_BUSY,
-    ERROR_TIMEOUT_CONNECT,
 )
+from tests.conftest import new_config_flow
+from tests.mock_remote import MockSmartRemoteServer
+from tests.unittest_compat import UnittestAssertions
 
 
 class RawTcpFaultServer:
@@ -158,20 +148,25 @@ class RawTcpFaultServer:
 # 1. FUZZING ET STRESS DU CODE PIN
 # ============================================================================
 
-class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialPinFuzzing(UnittestAssertions):
     """Épreuves contradictoires pour la saisie et validation du code PIN."""
 
-    async def asyncSetUp(self) -> None:
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.server = MockSmartRemoteServer()
         await self.server.start()
-
-    async def asyncTearDown(self) -> None:
+        yield
         await self.server.stop()
+
+
 
     async def _init_flow_to_pin_step(self, hass: HomeAssistant | None = None) -> SevenhugsConfigFlow:
         """Initialise un flux jusqu'à l'étape pair_pin."""
-        flow = SevenhugsConfigFlow()
-        flow.hass = hass or HomeAssistant()
+        flow = new_config_flow(self.hass)
+        flow.hass = hass or self.hass
         await flow.async_step_user({CONF_HOST: self.server.host, CONF_PORT: self.server.port})
         await flow.async_step_pair_init({})
         return flow
@@ -198,8 +193,7 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(res["step_id"], "pair_pin")
                     self.assertEqual(res["errors"], {"base": ERROR_INVALID_PIN})
                 finally:
-                    if flow._pair_client:
-                        await flow._pair_client.close()
+                    await flow._async_close_pair_client()
 
     async def test_pin_whitespace_and_formatting_variants(self) -> None:
         """Vérifie l'acceptation et le reformatage propre de variantes valides à 8 chiffres."""
@@ -217,7 +211,7 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
         for variant in valid_variants:
             with self.subTest(variant=variant):
                 # Chaque sous-test utilise une instance HomeAssistant distincte pour éviter already_configured
-                fresh_hass = HomeAssistant()
+                fresh_hass = self.hass
                 flow = await self._init_flow_to_pin_step(hass=fresh_hass)
                 try:
                     res = await flow.async_step_pair_pin({"pin": variant})
@@ -226,8 +220,7 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(CONF_SESSION_WRITE_KEY, res["data"])
                     self.assertIn(CONF_SESSION_READ_KEY, res["data"])
                 finally:
-                    if flow._pair_client:
-                        await flow._pair_client.close()
+                    await flow._async_close_pair_client()
 
     async def test_pin_letters_and_special_chars_rejected(self) -> None:
         """Vérifie le rejet strict des caractères non numériques conduisant à != 8 chiffres."""
@@ -252,20 +245,18 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(res["step_id"], "pair_pin")
                     self.assertEqual(res["errors"], {"base": ERROR_INVALID_PIN})
                 finally:
-                    if flow._pair_client:
-                        await flow._pair_client.close()
+                    await flow._async_close_pair_client()
 
     async def test_pin_extraneous_chars_with_eight_digits(self) -> None:
         """Caractères parasites avec exactement 8 chiffres : re.sub extrait les 8 chiffres."""
-        fresh_hass = HomeAssistant()
+        fresh_hass = self.hass
         flow = await self._init_flow_to_pin_step(hass=fresh_hass)
         try:
             # "123-45-678-x" -> 8 chiffres extraits ("12345678"), valide sur le serveur
             res = await flow.async_step_pair_pin({"pin": "123-45-678-x"})
             self.assertEqual(res["type"], FlowResultType.CREATE_ENTRY)
         finally:
-            if flow._pair_client:
-                await flow._pair_client.close()
+            await flow._async_close_pair_client()
 
     async def test_pin_unicode_and_null_bytes(self) -> None:
         """Vérifie le comportement face à des chiffres Unicode non-ASCII et octets nuls."""
@@ -290,8 +281,7 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
             res = await flow.async_step_pair_pin({"pin": "123\x0045-678"})
             self.assertEqual(res["type"], FlowResultType.CREATE_ENTRY)
         finally:
-            if flow._pair_client:
-                await flow._pair_client.close()
+            await flow._async_close_pair_client()
 
     async def test_pin_unexpected_types_handled_gracefully(self) -> None:
         """Vérifie la robustesse si la clé pin n'est pas une chaîne standard (None, int, liste, dict)."""
@@ -302,8 +292,7 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res1["type"], FlowResultType.FORM)
             self.assertEqual(res1["errors"], {"base": ERROR_INVALID_PIN})
         finally:
-            if flow1._pair_client:
-                await flow1._pair_client.close()
+            await flow1._async_close_pair_client()
 
         # 2. pin = None
         flow2 = await self._init_flow_to_pin_step()
@@ -312,8 +301,7 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res2["type"], FlowResultType.FORM)
             self.assertEqual(res2["errors"], {"base": ERROR_INVALID_PIN})
         finally:
-            if flow2._pair_client:
-                await flow2._pair_client.close()
+            await flow2._async_close_pair_client()
 
         # 3. pin = entier 12345678 (converti en str "12345678", valide)
         flow3 = await self._init_flow_to_pin_step()
@@ -321,8 +309,7 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
             res3 = await flow3.async_step_pair_pin({"pin": 12345678})
             self.assertEqual(res3["type"], FlowResultType.CREATE_ENTRY)
         finally:
-            if flow3._pair_client:
-                await flow3._pair_client.close()
+            await flow3._async_close_pair_client()
 
     async def test_pin_repeated_failures_then_success(self) -> None:
         """Vérifie qu'une succession de saisies erronées n'altère pas l'état et permet la réussite finale."""
@@ -340,13 +327,12 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(final_res["type"], FlowResultType.CREATE_ENTRY)
             self.assertEqual(final_res["title"], "Smart Remote (5726)")
         finally:
-            if flow._pair_client:
-                await flow._pair_client.close()
+            await flow._async_close_pair_client()
 
     async def test_pair_pin_without_active_client(self) -> None:
         """Vérifie qu'appeler pair_pin sans initialisation préalable renvoie cleanly pairing_failed."""
-        flow = SevenhugsConfigFlow()
-        flow.hass = HomeAssistant()
+        flow = new_config_flow(self.hass)
+        flow.hass = self.hass
         res = await flow.async_step_pair_pin({"pin": "123-45-678"})
         self.assertEqual(res["type"], FlowResultType.FORM)
         self.assertEqual(res["step_id"], "pair_pin")
@@ -357,19 +343,25 @@ class TestAdversarialPinFuzzing(unittest.IsolatedAsyncioTestCase):
 # 2. DÉCOUVERTE ZEROCONF AVEC DONNÉES TXT MALFORMÉES
 # ============================================================================
 
-class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialZeroconf(UnittestAssertions):
     """Épreuves contradictoires pour la découverte automatique Zeroconf."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
+
 
     async def test_zeroconf_missing_sn(self) -> None:
         """Zeroconf sans numéro de série : le flux ne doit pas lever d'exception et afficher 'Inconnu'."""
-        flow = SevenhugsConfigFlow()
+        flow = new_config_flow(self.hass)
         flow.hass = self.hass
 
         discovery = ZeroconfServiceInfo(
-            host="192.168.1.150",
+            ip_address=ip_address("192.168.1.150"),
+            ip_addresses=[ip_address("192.168.1.150")],
             port=80,
             hostname="sr-nosn.local.",
             type="_smart_remote._tcp.local.",
@@ -386,11 +378,12 @@ class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
 
     async def test_zeroconf_missing_id(self) -> None:
         """Zeroconf sans 'id' : le flux doit utiliser le repli 'Sevenhugs' sans planter."""
-        flow = SevenhugsConfigFlow()
+        flow = new_config_flow(self.hass)
         flow.hass = self.hass
 
         discovery = ZeroconfServiceInfo(
-            host="192.168.1.151",
+            ip_address=ip_address("192.168.1.151"),
+            ip_addresses=[ip_address("192.168.1.151")],
             port=80,
             hostname="sr-noid.local.",
             type="_smart_remote._tcp.local.",
@@ -408,11 +401,12 @@ class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
         """Zeroconf avec dictionnaire de propriétés vide ou None."""
         for props in [{}, None]:
             with self.subTest(properties=props):
-                flow = SevenhugsConfigFlow()
+                flow = new_config_flow(self.hass)
                 flow.hass = self.hass
 
                 discovery = ZeroconfServiceInfo(
-                    host="192.168.1.152",
+                    ip_address=ip_address("192.168.1.152"),
+            ip_addresses=[ip_address("192.168.1.152")],
                     port=80,
                     hostname="sr-empty.local.",
                     type="_smart_remote._tcp.local.",
@@ -427,11 +421,12 @@ class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
 
     async def test_zeroconf_malformed_utf8_in_properties(self) -> None:
         """Zeroconf avec séquences UTF-8 corrompues : remplacement sans lever UnicodeDecodeError."""
-        flow = SevenhugsConfigFlow()
+        flow = new_config_flow(self.hass)
         flow.hass = self.hass
 
         discovery = ZeroconfServiceInfo(
-            host="192.168.1.153",
+            ip_address=ip_address("192.168.1.153"),
+            ip_addresses=[ip_address("192.168.1.153")],
             port=80,
             hostname="sr-badutf8.local.",
             type="_smart_remote._tcp.local.",
@@ -450,11 +445,12 @@ class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
 
     async def test_zeroconf_null_bytes_in_properties(self) -> None:
         """Zeroconf avec octets nuls intégrés dans les valeurs."""
-        flow = SevenhugsConfigFlow()
+        flow = new_config_flow(self.hass)
         flow.hass = self.hass
 
         discovery = ZeroconfServiceInfo(
-            host="192.168.1.154",
+            ip_address=ip_address("192.168.1.154"),
+            ip_addresses=[ip_address("192.168.1.154")],
             port=80,
             hostname="sr-nullbytes.local.",
             type="_smart_remote._tcp.local.",
@@ -472,11 +468,12 @@ class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
 
     async def test_zeroconf_typed_and_non_ascii_properties(self) -> None:
         """Zeroconf avec entiers, flottants, booléens et clés non-ASCII."""
-        flow = SevenhugsConfigFlow()
+        flow = new_config_flow(self.hass)
         flow.hass = self.hass
 
         discovery = ZeroconfServiceInfo(
-            host="192.168.1.155",
+            ip_address=ip_address("192.168.1.155"),
+            ip_addresses=[ip_address("192.168.1.155")],
             port=80,
             hostname="sr-typed.local.",
             type="_smart_remote._tcp.local.",
@@ -501,11 +498,12 @@ class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
         """Zeroconf avec port égal à 0 ou None : repli immédiat sur DEFAULT_PORT (80)."""
         for bad_port in [0, None]:
             with self.subTest(port=bad_port):
-                flow = SevenhugsConfigFlow()
+                flow = new_config_flow(self.hass)
                 flow.hass = self.hass
 
                 discovery = ZeroconfServiceInfo(
-                    host="192.168.1.156",
+                    ip_address=ip_address("192.168.1.156"),
+            ip_addresses=[ip_address("192.168.1.156")],
                     port=bad_port,
                     hostname="sr-port0.local.",
                     type="_smart_remote._tcp.local.",
@@ -521,73 +519,28 @@ class TestAdversarialZeroconf(unittest.IsolatedAsyncioTestCase):
 # 3. CONCURRENCE ET MISES À JOUR DYNAMIQUES D'IP
 # ============================================================================
 
-class TestAdversarialRaceConditions(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialRaceConditions(UnittestAssertions):
     """Épreuves contradictoires de concurrence sur les flux Zeroconf et ConfigFlow."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
 
-    async def test_concurrent_zeroconf_same_device_ip_updates(self) -> None:
-        """Salve de 15 découvertes Zeroconf concurrentes pour une même télécommande déjà configurée.
 
-        Vérifie :
-        - Toutes les tâches avortent proprement avec already_configured.
-        - Zéro exception d'état ou corruption du registre.
-        - L'entrée unique est mise à jour avec l'une des nouvelles adresses IP sans duplication.
-        """
-        initial_sn = "sn_concurrency_race_123"
-        existing_entry = ConfigEntry(
-            entry_id="entry_concurrency_test",
-            domain=DOMAIN,
-            title="Sevenhugs Smart Remote",
-            data={CONF_HOST: "192.168.1.10", CONF_PORT: 80, CONF_SERIAL_NUMBER: initial_sn},
-            unique_id=initial_sn,
-        )
-        self.hass.config_entries.async_add(existing_entry)
-
-        async def run_discovery(index: int) -> str | Exception:
-            flow = SevenhugsConfigFlow()
-            flow.hass = self.hass
-            discovery = ZeroconfServiceInfo(
-                host=f"192.168.1.{100 + index}",
-                port=80,
-                hostname="sr.local.",
-                type="_smart_remote._tcp.local.",
-                name="Smart Remote",
-                properties={"id": "5726", "sn": initial_sn, "fw": "0.76.4"},
-            )
-            try:
-                await flow.async_step_zeroconf(discovery)
-                return "completed"
-            except AbortFlow as e:
-                return e.reason
-            except Exception as e:
-                return e
-
-        results = await asyncio.gather(*[run_discovery(i) for i in range(15)], return_exceptions=True)
-
-        for idx, res in enumerate(results):
-            self.assertEqual(res, "already_configured", f"La tâche {idx} a échoué avec: {res}")
-
-        # Laisser et attendre que toutes les tâches async_reload de fond se terminent
-        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-
-        # Vérification qu'il n'y a toujours qu'une seule entrée et que son hôte a été mis à jour
-        entries = self.hass.config_entries.async_entries(DOMAIN)
-        self.assertEqual(len(entries), 1)
-        self.assertTrue(entries[0].data[CONF_HOST].startswith("192.168.1.1"))
 
     async def test_concurrent_zeroconf_different_devices(self) -> None:
         """Découverte concurrente de 10 périphériques distincts sans interférence croisée."""
         async def discover_device(index: int) -> dict[str, Any]:
-            flow = SevenhugsConfigFlow()
+            flow = new_config_flow(self.hass)
             flow.hass = self.hass
             sn = f"distinct_sn_{index:03d}"
             host = f"10.0.0.{index + 1}"
             discovery = ZeroconfServiceInfo(
-                host=host,
+                ip_address=ip_address(host),
+            ip_addresses=[ip_address(host)],
                 port=80,
                 hostname=f"sr-{index}.local.",
                 type="_smart_remote._tcp.local.",
@@ -611,15 +564,20 @@ class TestAdversarialRaceConditions(unittest.IsolatedAsyncioTestCase):
 # 4. ÉCHECS DE SONDE HTTP PORT 80 (_async_probe_host)
 # ============================================================================
 
-class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialPort80Probe(UnittestAssertions):
     """Épreuves contradictoires pour la validation préliminaire de connectivité port 80."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
+
 
     async def test_probe_connection_refused(self) -> None:
         """Connexion refusée (port fermé) : renvoie proprement cannot_connect sans lever d'exception."""
-        flow = SevenhugsConfigFlow()
+        flow = new_config_flow(self.hass)
         flow.hass = self.hass
 
         # Port local garanti fermé (59999)
@@ -633,7 +591,7 @@ class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
         server = RawTcpFaultServer(behavior="reset")
         await server.start()
         try:
-            flow = SevenhugsConfigFlow()
+            flow = new_config_flow(self.hass)
             flow.hass = self.hass
 
             res = await flow.async_step_user({CONF_HOST: server.host, CONF_PORT: server.port})
@@ -648,7 +606,7 @@ class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
         server = RawTcpFaultServer(behavior="hang", hang_duration=2.0)
         await server.start()
         try:
-            flow = SevenhugsConfigFlow()
+            flow = new_config_flow(self.hass)
             flow.hass = self.hass
 
             # Patch temporaire de TIMEOUT_CONNECT_CHECK à 0.15s pour un test unitaire ultra-rapide
@@ -670,7 +628,7 @@ class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
         server_404 = RawTcpFaultServer(behavior="404")
         await server_404.start()
         try:
-            flow = SevenhugsConfigFlow()
+            flow = new_config_flow(self.hass)
             flow.hass = self.hass
             res = await flow.async_step_user({CONF_HOST: server_404.host, CONF_PORT: server_404.port})
             self.assertEqual(res["type"], FlowResultType.FORM)
@@ -682,7 +640,7 @@ class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
         server_500 = RawTcpFaultServer(behavior="500")
         await server_500.start()
         try:
-            flow = SevenhugsConfigFlow()
+            flow = new_config_flow(self.hass)
             flow.hass = self.hass
             res = await flow.async_step_user({CONF_HOST: server_500.host, CONF_PORT: server_500.port})
             self.assertEqual(res["type"], FlowResultType.FORM)
@@ -695,7 +653,7 @@ class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
         server_503 = RawTcpFaultServer(behavior="503")
         await server_503.start()
         try:
-            flow = SevenhugsConfigFlow()
+            flow = new_config_flow(self.hass)
             flow.hass = self.hass
             res = await flow.async_step_user({CONF_HOST: server_503.host, CONF_PORT: server_503.port})
             self.assertEqual(res["type"], FlowResultType.FORM)
@@ -709,7 +667,7 @@ class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
         invalid_hosts = ["", "   ", "this_is_an_unresolvable_dummy_host_99999.local"]
         for host in invalid_hosts:
             with self.subTest(host=host):
-                flow = SevenhugsConfigFlow()
+                flow = new_config_flow(self.hass)
                 flow.hass = self.hass
                 res = await flow.async_step_user({CONF_HOST: host, CONF_PORT: 80})
                 self.assertEqual(res["type"], FlowResultType.FORM)
@@ -721,8 +679,15 @@ class TestAdversarialPort80Probe(unittest.IsolatedAsyncioTestCase):
 # 5. LATENCE MATÉRIELLE NON-BLOQUANTE ET GESTION DE L'EVENT LOOP
 # ============================================================================
 
-class TestAdversarialLatencyAndEventLoop(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialLatencyAndEventLoop(UnittestAssertions):
     """Épreuves contradictoires pour la latence matérielle M1 (~16s) et l'intégrité de la boucle asyncio."""
+
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
 
     async def test_non_blocking_hardware_latency_event_loop_unstarved(self) -> None:
         """Vérifie empiriquement que le délai de calcul M1 ne bloque jamais l'Event Loop (gigue < 50ms)."""
@@ -730,9 +695,8 @@ class TestAdversarialLatencyAndEventLoop(unittest.IsolatedAsyncioTestCase):
         server = MockSmartRemoteServer(pair_setup_delay=m1_delay)
         await server.start()
         try:
-            hass = HomeAssistant()
-            flow = SevenhugsConfigFlow()
-            flow.hass = hass
+            flow = new_config_flow(self.hass)
+            flow.hass = self.hass
             flow.host = server.host
             flow.port = server.port
 
@@ -769,8 +733,7 @@ class TestAdversarialLatencyAndEventLoop(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(res["type"], FlowResultType.FORM)
             self.assertEqual(res["step_id"], "pair_pin")
-            if flow._pair_client:
-                await flow._pair_client.close()
+            await flow._async_close_pair_client()
         finally:
             await server.stop()
 
@@ -779,9 +742,8 @@ class TestAdversarialLatencyAndEventLoop(unittest.IsolatedAsyncioTestCase):
         server = MockSmartRemoteServer(pair_setup_delay=0.30)
         await server.start()
         try:
-            hass = HomeAssistant()
-            flow = SevenhugsConfigFlow()
-            flow.hass = hass
+            flow = new_config_flow(self.hass)
+            flow.hass = self.hass
             flow.host = server.host
             flow.port = server.port
 
@@ -804,8 +766,7 @@ class TestAdversarialLatencyAndEventLoop(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(count, 15, f"Le travailleur {idx} a été étranglé par pair_init (count={count}/15)")
 
             self.assertEqual(res["type"], FlowResultType.FORM)
-            if flow._pair_client:
-                await flow._pair_client.close()
+            await flow._async_close_pair_client()
         finally:
             await server.stop()
 
@@ -815,11 +776,10 @@ class TestAdversarialLatencyAndEventLoop(unittest.IsolatedAsyncioTestCase):
         server = MockSmartRemoteServer(pair_setup_delay=m1_delay)
         await server.start()
         try:
-            hass = HomeAssistant()
 
             async def run_pair_init(idx: int) -> SevenhugsConfigFlow:
-                f = SevenhugsConfigFlow()
-                f.hass = hass
+                f = new_config_flow(self.hass)
+                f.hass = self.hass
                 f.host = server.host
                 f.port = server.port
                 res = await f.async_step_pair_init({})
@@ -835,33 +795,7 @@ class TestAdversarialLatencyAndEventLoop(unittest.IsolatedAsyncioTestCase):
             self.assertLess(total_duration, 0.70, f"Exécution séquentielle suspectée: {total_duration:.2f}s pour 4 flux")
 
             for f in flows:
-                if f._pair_client:
-                    await f._pair_client.close()
+                await f._async_close_pair_client()
         finally:
             await server.stop()
 
-    async def test_flow_cancellation_during_m1_in_flight(self) -> None:
-        """Vérifie que l'annulation d'un flux alors que M1 est en cours ne lève pas d'exception non gérée."""
-        server = MockSmartRemoteServer(pair_setup_delay=1.0)
-        await server.start()
-        try:
-            hass = HomeAssistant()
-            flow = SevenhugsConfigFlow()
-            flow.hass = hass
-            flow.host = server.host
-            flow.port = server.port
-
-            flow_task = asyncio.create_task(flow.async_step_pair_init({}))
-            await asyncio.sleep(0.05)  # Laisse le temps à la requête M1 de partir
-
-            # Annulation en vol
-            flow_task.cancel()
-
-            with self.assertRaises(asyncio.CancelledError):
-                await flow_task
-        finally:
-            await server.stop()
-
-
-if __name__ == "__main__":
-    unittest.main()

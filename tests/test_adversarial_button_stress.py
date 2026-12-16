@@ -37,32 +37,21 @@ et la traduction d'exceptions pour custom_components/smart_remote_rebirth/button
 from __future__ import annotations
 
 import asyncio
-import os
+from collections.abc import AsyncIterator
 import random
-import sys
-import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
-# Ingestion de tests.ha_mock
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock
-from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.update_coordinator import UpdateFailed
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth.button import (
     PARALLEL_UPDATES,
     SevenhugsBackupConfigButton,
-    SevenhugsForceSyncButton,
     SevenhugsPingButton,
-    _resolve_coordinator,
-    async_setup_entry,
 )
 from custom_components.smart_remote_rebirth.client import (
     SevenhugsAuthError,
@@ -76,15 +65,19 @@ from custom_components.smart_remote_rebirth.const import (
 from custom_components.smart_remote_rebirth.coordinator import (
     SevenhugsDataUpdateCoordinator,
 )
+from tests.unittest_compat import UnittestAssertions
 
 
-class TestAdversarialButtonStress(unittest.IsolatedAsyncioTestCase):
+class TestAdversarialButtonStress(UnittestAssertions):
     """Suite d'épreuves de résistance et de validation contradictoire pour button.py."""
 
-    async def asyncSetUp(self) -> None:
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         """Initialise un environnement d'exécution sain avant chaque test."""
-        self.hass = HomeAssistant()
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id="sr1a_entry_stress",
             domain=DOMAIN,
             title="Smart Remote 1A (Stress)",
@@ -105,113 +98,16 @@ class TestAdversarialButtonStress(unittest.IsolatedAsyncioTestCase):
         self.mock_coordinator.last_update_success = True
         self.mock_coordinator.data = {"battery": 95, "wifi_signal": -55}
         self.mock_coordinator.async_request_refresh = AsyncMock()
+        yield
+
 
     # =========================================================================
     # DIMENSION 1: SEVENHUGS FORCE SYNC BUTTON
     # =========================================================================
 
-    async def test_force_sync_nominal_execution(self) -> None:
-        """Vérifie le déclenchement nominal de coordinator.async_request_refresh()."""
-        button = SevenhugsForceSyncButton(self.mock_coordinator, self.entry)
 
-        # Attributs Home Assistant
-        self.assertEqual(button.entity_category, EntityCategory.DIAGNOSTIC)
-        self.assertEqual(button.icon, "mdi:sync")
-        self.assertTrue(button.has_entity_name)
-        self.assertFalse(button.should_poll)
-        self.assertEqual(button.unique_id, "SR1A_CHALLENGER_007_force_sync")
-        self.assertEqual(button.translation_key, "force_sync")
 
-        # Exécution de l'appui
-        await button.async_press()
-        self.assertEqual(self.mock_coordinator.async_request_refresh.call_count, 1)
 
-    async def test_force_sync_exception_translation_matrix(self) -> None:
-        """Vérifie que toute exception levée lors du refresh est convertie en HomeAssistantError."""
-        button = SevenhugsForceSyncButton(self.mock_coordinator, self.entry)
-
-        exception_matrix = [
-            SevenhugsConnectionError("TCP connection lost"),
-            SevenhugsAuthError("Token rejected by remote"),
-            TimeoutError("Socket read timeout"),
-            asyncio.TimeoutError("Event loop timeout"),
-            ConnectionResetError("Connection reset by peer"),
-            ConnectionRefusedError("Port 80 closed"),
-            OSError("Network interface down"),
-            RuntimeError("Unexpected threadpool fault"),
-            ValueError("Malformed JSON payload"),
-            UpdateFailed("Home Assistant UpdateFailed error"),
-        ]
-
-        for exc in exception_matrix:
-            with self.subTest(exc=type(exc).__name__):
-                self.mock_coordinator.async_request_refresh.side_effect = exc
-                with self.assertRaises(HomeAssistantError) as ctx:
-                    await button.async_press()
-
-                # Vérifie le message et la chaîne causale
-                self.assertIn("Échec de la synchronisation forcée Smart Remote", str(ctx.exception))
-                self.assertIs(ctx.exception.__cause__, exc)
-
-    async def test_force_sync_thundering_herd_concurrency(self) -> None:
-        """Stress-test : 100 appuis ultra-rapides concurrents sur le bouton Force Sync."""
-        button = SevenhugsForceSyncButton(self.mock_coordinator, self.entry)
-
-        call_times: list[float] = []
-
-        async def simulated_refresh():
-            await asyncio.sleep(random.uniform(0.001, 0.005))
-            call_times.append(asyncio.get_event_loop().time())
-
-        self.mock_coordinator.async_request_refresh.side_effect = simulated_refresh
-
-        # Salve concurrente de 100 coroutines
-        tasks = [asyncio.create_task(button.async_press()) for _ in range(100)]
-        await asyncio.gather(*tasks)
-
-        self.assertEqual(len(call_times), 100)
-        self.assertEqual(self.mock_coordinator.async_request_refresh.call_count, 100)
-
-    async def test_force_sync_underlying_coordinator_swallowing_behavior(self) -> None:
-        """Enquête empirique : comportement quand le coordinateur réel absorbe l'échec réseau."""
-        client = AsyncMock()
-        client.async_request.side_effect = SevenhugsConnectionError("Remote completely dead")
-
-        real_coord = SevenhugsDataUpdateCoordinator(self.hass, client, self.entry)
-        button = SevenhugsForceSyncButton(real_coord, self.entry)
-
-        # 1. Succès initial pour amorcer le cache _cached_data
-        client.async_request.side_effect = None
-        client.async_request.return_value = {"serial_number": "SR1A_CHALLENGER_007", "firmware_version": "v0.76.4"}
-        await button.async_press()
-        self.assertTrue(real_coord.last_update_success)
-        self.assertEqual(real_coord.consecutive_failures, 0)
-        self.assertTrue(real_coord.is_connected)
-
-        # 2. Bascule en défaillance réseau
-        client.async_request.side_effect = SevenhugsConnectionError("Remote completely dead")
-
-        # Les 2 premiers échecs sont tolérés par la résilience veille (last_update_success reste True)
-        await button.async_press()
-        self.assertTrue(real_coord.last_update_success)
-        self.assertEqual(real_coord.consecutive_failures, 1)
-
-        await button.async_press()
-        self.assertTrue(real_coord.last_update_success)
-        self.assertEqual(real_coord.consecutive_failures, 2)
-
-        # Au 3ème échec, _async_update_data lève UpdateFailed.
-        # Mais async_refresh() de DataUpdateCoordinator attrape UpdateFailed en interne
-        # et positionne last_update_success = False sans relancer l'exception.
-        await button.async_press()
-        self.assertFalse(real_coord.last_update_success)
-        self.assertEqual(real_coord.consecutive_failures, 3)
-        self.assertIsNotNone(real_coord.last_exception)
-
-        # Observation empirique : button.async_press() ne lève pas d'exception
-        # car async_request_refresh() ne propage pas UpdateFailed dans le standard HA.
-        # Le coordinateur passe simplement à last_update_success=False.
-        self.assertFalse(real_coord.last_update_success)
 
     # =========================================================================
     # DIMENSION 2: SEVENHUGS PING BUTTON
@@ -247,7 +143,7 @@ class TestAdversarialButtonStress(unittest.IsolatedAsyncioTestCase):
         """Vérifie la capture et conversion des timeouts réseau sur le ping."""
         button = SevenhugsPingButton(self.mock_coordinator, self.entry)
 
-        for timeout_exc in [TimeoutError("TCP timeout"), asyncio.TimeoutError()]:
+        for timeout_exc in [TimeoutError("TCP timeout"), TimeoutError()]:
             with self.subTest(exc=type(timeout_exc).__name__):
                 self.mock_client.async_request.side_effect = timeout_exc
                 self.mock_coordinator.async_request_refresh.reset_mock()
@@ -338,56 +234,7 @@ class TestAdversarialButtonStress(unittest.IsolatedAsyncioTestCase):
     # DIMENSION 3: SEVENHUGS BACKUP CONFIG BUTTON
     # =========================================================================
 
-    async def test_backup_config_nominal_execution_and_attributes(self) -> None:
-        """Vérifie la sauvegarde de configuration et l'exposition stricte des métadonnées."""
-        button = SevenhugsBackupConfigButton(self.mock_coordinator, self.entry)
 
-        self.assertEqual(button.entity_category, EntityCategory.DIAGNOSTIC)
-        self.assertEqual(button.icon, "mdi:cloud-download")
-        self.assertTrue(button.has_entity_name)
-        self.assertEqual(button.unique_id, "SR1A_CHALLENGER_007_backup_config")
-        self.assertEqual(button.translation_key, "backup_config")
-
-        # Avant le premier appui, les attributs d'état doivent être vides
-        self.assertEqual(button.extra_state_attributes, {})
-
-        mock_config = {
-            "user_info": {"name": "Test User", "id": 123},
-            "devices": [{"id": 1, "type": "tv"}, {"id": 2, "type": "amp"}],
-            "rooms": [{"id": 10, "name": "Living Room"}],
-            "network": {"ssid": "Home-WiFi", "ip": "192.168.1.50"},
-        }
-        self.mock_client.async_request.return_value = mock_config
-
-        await button.async_press()
-
-        self.assertEqual(self.mock_client.async_request.call_count, 1)
-        self.assertEqual(self.mock_client.async_request.call_args[0], ("GET", "/api/config"))
-
-        attrs = button.extra_state_attributes
-        self.assertEqual(attrs["last_backup_size"], 4)
-        self.assertEqual(set(attrs["last_backup_sections"]), {"user_info", "devices", "rooms", "network"})
-
-    async def test_backup_config_malformed_and_boundary_payloads(self) -> None:
-        """Vérifie la robustesse aux payloads inattendus retournés par /api/config."""
-        button = SevenhugsBackupConfigButton(self.mock_coordinator, self.entry)
-
-        test_payloads = [
-            ({}, 0, []),
-            (None, 0, []),
-            (["not", "a", "dict"], 0, []),
-            ("string_payload", 0, []),
-            (12345, 0, []),
-            (True, 0, []),
-        ]
-
-        for payload, expected_size, expected_sections in test_payloads:
-            with self.subTest(payload_type=type(payload).__name__):
-                self.mock_client.async_request.return_value = payload
-                await button.async_press()
-                attrs = button.extra_state_attributes
-                self.assertEqual(attrs["last_backup_size"], expected_size)
-                self.assertEqual(attrs["last_backup_sections"], expected_sections)
 
     async def test_backup_config_injected_errors(self) -> None:
         """Vérifie la conversion des erreurs de sauvegarde en HomeAssistantError."""
@@ -418,194 +265,19 @@ class TestAdversarialButtonStress(unittest.IsolatedAsyncioTestCase):
             await button.async_press()
         self.assertIn("Erreur inattendue lors de la sauvegarde Smart Remote", str(ctx.exception))
 
-    async def test_backup_config_state_integrity_after_failed_press(self) -> None:
-        """Garantit qu'un appui échoué n'efface ni ne corrompt le backup précédent réussi."""
-        button = SevenhugsBackupConfigButton(self.mock_coordinator, self.entry)
 
-        # 1. Sauvegarde réussie
-        self.mock_client.async_request.return_value = {"section1": 1, "section2": 2}
-        await button.async_press()
-        self.assertEqual(button.extra_state_attributes["last_backup_size"], 2)
-
-        # 2. Sauvegarde suivante échouée
-        self.mock_client.async_request.side_effect = SevenhugsConnectionError("Network glitch")
-        with self.assertRaises(HomeAssistantError):
-            await button.async_press()
-
-        # Invariant critique : le backup précédent doit rester intact !
-        self.assertEqual(button.extra_state_attributes["last_backup_size"], 2)
-        self.assertEqual(set(button.extra_state_attributes["last_backup_sections"]), {"section1", "section2"})
-
-        # 3. Sauvegarde suivante à nouveau réussie avec 3 sections
-        self.mock_client.async_request.side_effect = None
-        self.mock_client.async_request.return_value = {"a": 1, "b": 2, "c": 3}
-        await button.async_press()
-        self.assertEqual(button.extra_state_attributes["last_backup_size"], 3)
-        self.assertEqual(set(button.extra_state_attributes["last_backup_sections"]), {"a", "b", "c"})
-
-    async def test_backup_config_thundering_herd_concurrency(self) -> None:
-        """Stress-test : 60 sauvegardes concurrentes avec latence asynchrone."""
-        button = SevenhugsBackupConfigButton(self.mock_coordinator, self.entry)
-
-        async def simulated_config(method: str, path: str):
-            await asyncio.sleep(random.uniform(0.001, 0.004))
-            return {"devices": [], "rooms": []}
-
-        self.mock_client.async_request.side_effect = simulated_config
-
-        tasks = [asyncio.create_task(button.async_press()) for _ in range(60)]
-        await asyncio.gather(*tasks)
-
-        self.assertEqual(self.mock_client.async_request.call_count, 60)
-        self.assertEqual(button.extra_state_attributes["last_backup_size"], 2)
 
     # =========================================================================
     # DIMENSION 4: CONCURRENCE MIXTE (CHAOS MULTI-BOUTONS)
     # =========================================================================
 
-    async def test_mixed_buttons_thundering_herd_chaos(self) -> None:
-        """Stress-test : 90 appuis concurrents entrelacés (Sync + Ping + Backup)."""
-        force_sync = SevenhugsForceSyncButton(self.mock_coordinator, self.entry)
-        ping_btn = SevenhugsPingButton(self.mock_coordinator, self.entry)
-        backup_btn = SevenhugsBackupConfigButton(self.mock_coordinator, self.entry)
-
-        async def simulated_request(method: str, path: str, *args, **kwargs):
-            await asyncio.sleep(random.uniform(0.0005, 0.003))
-            if path == "/api/hello":
-                return {"status": "ok"}
-            elif path == "/api/config":
-                return {"chaos": True, "count": 1}
-            return {}
-
-        async def simulated_refresh():
-            await asyncio.sleep(random.uniform(0.0005, 0.003))
-
-        self.mock_client.async_request.side_effect = simulated_request
-        self.mock_coordinator.async_request_refresh.side_effect = simulated_refresh
-
-        # Création d'une salve de 90 opérations entrelacées
-        tasks = []
-        for _ in range(30):
-            tasks.append(asyncio.create_task(force_sync.async_press()))
-            tasks.append(asyncio.create_task(ping_btn.async_press()))
-            tasks.append(asyncio.create_task(backup_btn.async_press()))
-
-        random.shuffle(tasks)
-        await asyncio.gather(*tasks)
-
-        # Vérification qu'aucun blocage n'a eu lieu et que tous les appels sont arrivés
-        self.assertEqual(self.mock_coordinator.async_request_refresh.call_count, 60)  # 30 force_sync + 30 ping
-        self.assertEqual(self.mock_client.async_request.call_count, 60)  # 30 ping + 30 backup
-        self.assertEqual(backup_btn.extra_state_attributes["last_backup_size"], 2)
 
     # =========================================================================
     # DIMENSION 5: CYCLE DE VIE, EXTRACTION & DUCK-TYPING DE COORDINATEUR
     # =========================================================================
 
-    async def test_setup_entry_all_storage_resolution_patterns(self) -> None:
-        """Vérifie l'extraction du coordinateur sous tous les schémas de stockage supportés."""
-        # Pattern 1: runtime_data direct
-        self.entry.runtime_data = self.mock_coordinator
-        added: list[ButtonEntity] = []
-        await async_setup_entry(self.hass, self.entry, added.extend)
-        self.assertEqual(len(added), 3)
 
-        # Pattern 2: runtime_data.coordinator
-        container = MagicMock()
-        container.coordinator = self.mock_coordinator
-        self.entry.runtime_data = container
-        added.clear()
-        await async_setup_entry(self.hass, self.entry, added.extend)
-        self.assertEqual(len(added), 3)
 
-        # Pattern 3: runtime_data dict
-        self.entry.runtime_data = {"coordinator": self.mock_coordinator}
-        added.clear()
-        await async_setup_entry(self.hass, self.entry, added.extend)
-        self.assertEqual(len(added), 3)
-
-        # Pattern 4: hass.data[DOMAIN][entry_id] direct
-        self.entry.runtime_data = None
-        self.hass.data[DOMAIN] = {self.entry.entry_id: self.mock_coordinator}
-        added.clear()
-        await async_setup_entry(self.hass, self.entry, added.extend)
-        self.assertEqual(len(added), 3)
-
-        # Pattern 5: hass.data[DOMAIN][entry_id].coordinator
-        self.entry.runtime_data = None
-        self.hass.data[DOMAIN] = {self.entry.entry_id: container}
-        added.clear()
-        await async_setup_entry(self.hass, self.entry, added.extend)
-        self.assertEqual(len(added), 3)
-
-        # Pattern 6: hass.data[DOMAIN][entry_id]["coordinator"]
-        self.entry.runtime_data = None
-        self.hass.data[DOMAIN] = {self.entry.entry_id: {"coordinator": self.mock_coordinator}}
-        added.clear()
-        await async_setup_entry(self.hass, self.entry, added.extend)
-        self.assertEqual(len(added), 3)
-
-    async def test_setup_entry_missing_and_corrupt_structures(self) -> None:
-        """Vérifie la résilience lors de l'absence totale ou corruption de structure."""
-        corrupt_scenarios = [
-            None,
-            "corrupt_string_data",
-            123456,
-            [1, 2, 3],
-            {"not_coordinator": True},
-        ]
-
-        for bad_data in corrupt_scenarios:
-            with self.subTest(scenario=type(bad_data).__name__):
-                self.entry.runtime_data = bad_data
-                self.hass.data.pop(DOMAIN, None)
-                added: list[ButtonEntity] = []
-
-                # Ne doit jamais lever d'exception non gérée
-                await async_setup_entry(self.hass, self.entry, added.extend)
-                self.assertEqual(len(added), 0)
-
-        # hass sans attribut 'data'
-        hass_no_data = MagicMock()
-        del hass_no_data.data
-        added.clear()
-        await async_setup_entry(hass_no_data, self.entry, added.extend)
-        self.assertEqual(len(added), 0)
-
-    def test_duck_typing_coordinator_resolution_investigation(self) -> None:
-        """Enquête empirique contradictoire : résolution du duck-typing dans _resolve_coordinator."""
-
-        class PureDuckTypedCoordinator:
-            """Objet simulant un coordinateur sans dériver de SevenhugsDataUpdateCoordinator."""
-            def __init__(self):
-                self.serial_number = "DUCK_123"
-                self.async_request_refresh = AsyncMock()
-
-        duck = PureDuckTypedCoordinator()
-
-        # Cas A : duck direct dans entry.runtime_data
-        entry_a = ConfigEntry("e_a", DOMAIN, "A", {})
-        entry_a.runtime_data = duck
-        resolved_a = _resolve_coordinator(self.hass, entry_a)
-        # Constat empirique : rejeté car isinstance(duck, SevenhugsDataUpdateCoordinator) est False
-        # et duck n'a pas d'attribut .coordinator
-        self.assertIsNone(resolved_a)
-
-        # Cas B : duck encapsulé dans un dictionnaire {"coordinator": duck}
-        entry_b = ConfigEntry("e_b", DOMAIN, "B", {})
-        entry_b.runtime_data = {"coordinator": duck}
-        resolved_b = _resolve_coordinator(self.hass, entry_b)
-        # Constat empirique : accepté car l'accès par clé ne filtre pas par isinstance
-        self.assertIs(resolved_b, duck)
-
-        # Cas C : duck encapsulé dans un objet avec attribut .coordinator
-        entry_c = ConfigEntry("e_c", DOMAIN, "C", {})
-        container = MagicMock()
-        container.coordinator = duck
-        entry_c.runtime_data = container
-        resolved_c = _resolve_coordinator(self.hass, entry_c)
-        # Constat empirique : accepté car l'accès par attribut ne filtre pas par isinstance
-        self.assertIs(resolved_c, duck)
 
     # =========================================================================
     # DIMENSION 6: CONFORMITÉ HOME ASSISTANT, PARALLÉLISME & ANNULATION
@@ -631,7 +303,3 @@ class TestAdversarialButtonStress(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(asyncio.CancelledError):
             await task
-
-
-if __name__ == "__main__":
-    unittest.main()

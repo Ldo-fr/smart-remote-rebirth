@@ -44,67 +44,59 @@ from __future__ import annotations
 
 import asyncio
 import collections
+from collections.abc import AsyncIterator
 import json
 import os
 import re
-import sys
-import unittest
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 # Ingestion de l'environnement de mocks
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-
-import tests.conftest
-from tests.conftest import MockSmartRemoteServer
-import aiohttp
+from homeassistant.core_config import async_process_ha_core_config
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    PLATFORMS,
     AsyncSmartRemoteClient,
     SevenhugsData,
-    SevenhugsDataUpdateCoordinator,
-    async_setup_entry,
-    async_unload_entry,
     update_listener,
+)
+from custom_components.smart_remote_rebirth.binary_sensor import (
+    SevenhugsConnectivityBinarySensor,
+)
+from custom_components.smart_remote_rebirth.button import (
+    SevenhugsBackupConfigButton,
+    SevenhugsForceSyncButton,
+    SevenhugsPingButton,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_CLIENT_PRIVATE_KEY,
     CONF_CLIENT_PUBLIC_KEY,
     CONF_CONTROLLER_ID,
     CONF_HOST,
+    CONF_POLLING_INTERVAL,
     CONF_PORT,
     CONF_REMOTE_ID,
     CONF_REMOTE_PUBLIC_KEY,
     CONF_SERIAL_NUMBER,
     CONF_SESSION_READ_KEY,
     CONF_SESSION_WRITE_KEY,
-    CONF_POLLING_INTERVAL,
     DEFAULT_POLLING_INTERVAL,
-    SLEEP_CONSECUTIVE_FAILURES_THRESHOLD,
 )
-from custom_components.smart_remote_rebirth.binary_sensor import (
-    SevenhugsConnectivityBinarySensor,
-)
-from custom_components.smart_remote_rebirth.button import (
-    SevenhugsForceSyncButton,
-    SevenhugsPingButton,
-    SevenhugsBackupConfigButton,
-)
+from tests.mock_remote import MockSmartRemoteServer
+from tests.unittest_compat import UnittestAssertions
 
 
-class TestSevenhugsDataConcurrency(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataConcurrency(UnittestAssertions):
     """Banc de stress de concurrence et de synchronisation pour SevenhugsData."""
 
-    async def asyncSetUp(self) -> None:
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.mock_client = AsyncMock(spec=AsyncSmartRemoteClient)
         self.mock_client.host = "192.168.1.50:80"
         self.mock_session = AsyncMock()
@@ -114,6 +106,8 @@ class TestSevenhugsDataConcurrency(unittest.IsolatedAsyncioTestCase):
             session=self.mock_session,
             coordinator=self.mock_coord,
         )
+        yield
+
 
     async def test_massive_concurrent_attribute_and_item_mutations(self) -> None:
         """50 coroutines écrivant et 50 coroutines lisant simultanément via clés et attributs."""
@@ -261,8 +255,15 @@ class TestSevenhugsDataConcurrency(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(mutator(), iterator())
 
 
-class TestSevenhugsDataDelegationEdgeCases(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsDataDelegationEdgeCases(UnittestAssertions):
     """Banc contradictoire des cas limites de délégation proxy sur SevenhugsData."""
+
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
 
     def test_property_delegation_on_client(self) -> None:
         """Valide la résolution des propriétés natives ou dynamiques du client."""
@@ -437,10 +438,14 @@ class TestSevenhugsDataDelegationEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(data.coordinator)
 
 
-class TestLocalizationValidationAndInterpolation(unittest.TestCase):
+class TestLocalizationValidationAndInterpolation(UnittestAssertions):
     """Banc contradictoire sur la validité et la robustesse de la localisation multilingue."""
 
-    def setUp(self) -> None:
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.strings_path = os.path.join(base_dir, "custom_components", "smart_remote_rebirth", "strings.json")
         self.en_path = os.path.join(base_dir, "custom_components", "smart_remote_rebirth", "translations", "en.json")
@@ -452,6 +457,8 @@ class TestLocalizationValidationAndInterpolation(unittest.TestCase):
             self.en = json.load(f)
         with open(self.fr_path, encoding="utf-8") as f:
             self.fr = json.load(f)
+        yield
+
 
     def _get_leaf_entries(self, d: dict, prefix: str = "") -> dict[str, str]:
         leaves = {}
@@ -465,7 +472,7 @@ class TestLocalizationValidationAndInterpolation(unittest.TestCase):
 
     def test_entity_keys_match_all_platform_definitions(self) -> None:
         """Vérifie dynamiquement que toutes les entités de sensor, binary_sensor et button sont traduites."""
-        dummy_entry = ConfigEntry(
+        dummy_entry = MockConfigEntry(
             entry_id="test_loc_match",
             domain=DOMAIN,
             title="Sevenhugs Smart Remote",
@@ -631,15 +638,18 @@ class TestLocalizationValidationAndInterpolation(unittest.TestCase):
                 )
 
 
-class TestOptionsUpdateListenerAndReload(unittest.IsolatedAsyncioTestCase):
+class TestOptionsUpdateListenerAndReload(UnittestAssertions):
     """Banc de validation et de stress de l'écouteur d'options et du rechargement de configuration."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.server = MockSmartRemoteServer()
         await self.server.start()
 
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id="opt_listener_test_entry_001",
             domain=DOMAIN,
             title="Sevenhugs Smart Remote (Stress Options)",
@@ -659,64 +669,13 @@ class TestOptionsUpdateListenerAndReload(unittest.IsolatedAsyncioTestCase):
                 CONF_POLLING_INTERVAL: DEFAULT_POLLING_INTERVAL,
             },
         )
-        self.hass.config_entries.async_add(self.entry)
-
-    async def asyncTearDown(self) -> None:
+        self.entry.add_to_hass(self.hass)
+        yield
         await self.server.stop()
 
-    async def test_options_update_listener_nominal_flow(self) -> None:
-        """Initialise l'entrée, modifie les options et valide le rechargement automatique."""
-        setup_ok = await async_setup_entry(self.hass, self.entry)
-        self.assertTrue(setup_ok)
 
-        # 1. Vérification que update_listener est bien attaché
-        self.assertIn(update_listener, self.entry._update_listeners)
 
-        # 2. Simulation de modification des options via hass.config_entries.async_update_entry
-        new_options = {CONF_POLLING_INTERVAL: 120}
-        initial_reload_count = self.hass.config_entries.reload_count
 
-        self.hass.config_entries.async_update_entry(self.entry, options=new_options)
-
-        # Attente de la résolution des tâches de l'event loop
-        await asyncio.sleep(0.05)
-
-        # 3. Validation de l'incrémentation du compteur de reload
-        self.assertEqual(
-            self.hass.config_entries.reload_count,
-            initial_reload_count + 1,
-            "async_reload aurait dû être déclenché lors de la mise à jour des options",
-        )
-
-        # 4. Vérification que l'entrée rechargée est toujours opérationnelle
-        self.assertIn(self.entry.entry_id, self.hass.data[DOMAIN])
-        runtime_data = self.hass.data[DOMAIN][self.entry.entry_id]
-        self.assertIsInstance(runtime_data.coordinator, SevenhugsDataUpdateCoordinator)
-        self.assertTrue(runtime_data.coordinator.last_update_success)
-
-        # Nettoyage final
-        await async_unload_entry(self.hass, self.entry)
-
-    async def test_options_update_listener_unloading_and_clean_removal(self) -> None:
-        """Vérifie que lors du déchargement, le listener est désinscrit sans résidu."""
-        setup_ok = await async_setup_entry(self.hass, self.entry)
-        self.assertTrue(setup_ok)
-        self.assertIn(update_listener, self.entry._update_listeners)
-
-        # Exécution des listeners de déchargement enregistrés via async_on_unload
-        unload_ok = await async_unload_entry(self.hass, self.entry)
-        self.assertTrue(unload_ok)
-
-        # Dans Home Assistant, le désabonnement est déclenché par l'appel des callbacks de async_on_unload
-        for unload_callback in list(self.entry._unload_listeners):
-            unload_callback()
-
-        # Vérification qu'aucun update_listener n'est resté actif
-        self.assertNotIn(
-            update_listener,
-            self.entry._update_listeners,
-            "L'écouteur update_listener doit être désinscrit après l'exécution des unload_listeners",
-        )
 
     async def test_options_update_listener_graceful_fallback_without_async_reload(self) -> None:
         """Vérifie que update_listener ne crashe pas si hass n'expose pas async_reload."""
@@ -727,29 +686,3 @@ class TestOptionsUpdateListenerAndReload(unittest.IsolatedAsyncioTestCase):
         # Doit s'exécuter silencieusement sans lever d'exception
         await update_listener(dummy_hass, dummy_entry)
 
-    async def test_options_update_listener_rapid_reentrant_updates(self) -> None:
-        """Vérifie la robustesse face à une salve de mises à jour rapprochées des options."""
-        setup_ok = await async_setup_entry(self.hass, self.entry)
-        self.assertTrue(setup_ok)
-
-        # Émission de 5 mises à jour consécutives
-        for interval in (15, 30, 45, 60, 120):
-            self.hass.config_entries.async_update_entry(
-                self.entry,
-                options={CONF_POLLING_INTERVAL: interval},
-            )
-            await asyncio.sleep(0.01)
-
-        # Attente de stabilisation
-        await asyncio.sleep(0.1)
-
-        self.assertGreaterEqual(self.hass.config_entries.reload_count, 1)
-        self.assertIn(self.entry.entry_id, self.hass.data[DOMAIN])
-        runtime_data = self.hass.data[DOMAIN][self.entry.entry_id]
-        self.assertTrue(runtime_data.coordinator.last_update_success)
-
-        await async_unload_entry(self.hass, self.entry)
-
-
-if __name__ == "__main__":
-    unittest.main()

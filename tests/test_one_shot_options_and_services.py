@@ -16,29 +16,22 @@ Services :
 from __future__ import annotations
 
 import asyncio
-import os
-import sys
-import unittest
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock  # noqa: F401
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 import voluptuous as vol
-from tests.conftest import MockSmartRemoteServer
 
 from custom_components.smart_remote_rebirth import (
     SevenhugsData,
     async_setup,
-    async_setup_entry,
-    async_unload_entry,
     update_listener,
 )
 from custom_components.smart_remote_rebirth.client import AsyncSmartRemoteClient, SevenhugsConnectionError
@@ -69,6 +62,9 @@ from custom_components.smart_remote_rebirth.services import (
     SET_CAROUSEL_ORDER_SCHEMA,
     SET_CUSTOM_UI_LAYOUT_SCHEMA,
 )
+from tests.conftest import setup_via_ha, unload_via_ha
+from tests.mock_remote import MockSmartRemoteServer
+from tests.unittest_compat import UnittestAssertions
 
 PANASONIC_ID = "sevenhugs.control.infrared:osm_T3825_31572c5c"
 SERVICES = (SERVICE_SET_CAROUSEL_ORDER, SERVICE_SET_CUSTOM_UI_LAYOUT, SERVICE_RESTORE_CUSTOM_UI_LAYOUT)
@@ -76,7 +72,7 @@ SERVICES = (SERVICE_SET_CAROUSEL_ORDER, SERVICE_SET_CUSTOM_UI_LAYOUT, SERVICE_RE
 
 def _make_entry(server: MockSmartRemoteServer, entry_id: str, options: dict[str, Any]) -> ConfigEntry:
     client_sk = ed25519.Ed25519PrivateKey.generate()
-    return ConfigEntry(
+    return MockConfigEntry(
         entry_id=entry_id,
         domain=DOMAIN,
         title=f"Smart Remote ({entry_id})",
@@ -98,21 +94,25 @@ def _make_entry(server: MockSmartRemoteServer, entry_id: str, options: dict[str,
     )
 
 
-class TestOneShotOptions(unittest.IsolatedAsyncioTestCase):
+class TestOneShotOptions(UnittestAssertions):
     """Les options à usage unique ne sont pas rejouées à chaque démarrage."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.server = MockSmartRemoteServer(pair_setup_delay=0.01)
         await self.server.start()
         self.hass.config_entries.async_reload = AsyncMock()
-
-    async def asyncTearDown(self) -> None:
+        yield
         await self.server.stop()
 
+
+
     async def _setup(self, entry: ConfigEntry) -> None:
-        self.hass.config_entries.async_add(entry)
-        self.assertTrue(await async_setup_entry(self.hass, entry))
+        entry.add_to_hass(self.hass)
+        self.assertTrue(await setup_via_ha(self.hass, entry))
         sync_task = self.hass.data[DOMAIN][entry.entry_id].get("_sync_task")
         if sync_task is not None:
             await sync_task
@@ -124,12 +124,12 @@ class TestOneShotOptions(unittest.IsolatedAsyncioTestCase):
             await self._setup(entry)
             delete.assert_awaited_once_with([PANASONIC_ID])
             self.assertNotIn(CONF_DELETE_DEVICES, entry.options)
-            await async_unload_entry(self.hass, entry)
+            await unload_via_ha(self.hass, entry)
 
             # Redémarrage : la suppression n'est pas rejouée
             await self._setup(entry)
             delete.assert_awaited_once()
-            await async_unload_entry(self.hass, entry)
+            await unload_via_ha(self.hass, entry)
 
         self.hass.config_entries.async_reload.assert_not_awaited()
 
@@ -139,7 +139,7 @@ class TestOneShotOptions(unittest.IsolatedAsyncioTestCase):
         with patch.object(AsyncSmartRemoteClient, "async_delete_remote_items", failing):
             await self._setup(entry)
         self.assertEqual(entry.options[CONF_DELETE_DEVICES], [PANASONIC_ID])
-        await async_unload_entry(self.hass, entry)
+        await unload_via_ha(self.hass, entry)
 
     async def test_delete_devices_cleared_when_already_absent(self) -> None:
         entry = _make_entry(
@@ -149,7 +149,7 @@ class TestOneShotOptions(unittest.IsolatedAsyncioTestCase):
             await self._setup(entry)
             delete.assert_not_awaited()
         self.assertNotIn(CONF_DELETE_DEVICES, entry.options)
-        await async_unload_entry(self.hass, entry)
+        await unload_via_ha(self.hass, entry)
 
     async def test_trigger_resync_reset_after_successful_sync(self) -> None:
         entry = _make_entry(
@@ -160,7 +160,7 @@ class TestOneShotOptions(unittest.IsolatedAsyncioTestCase):
         self.assertIs(entry.options[CONF_TRIGGER_RESYNC], False)
         self.assertEqual(entry.options[CONF_ENTITIES], ["light.salon"])
         self.hass.config_entries.async_reload.assert_not_awaited()
-        await async_unload_entry(self.hass, entry)
+        await unload_via_ha(self.hass, entry)
 
     async def test_trigger_resync_kept_when_sync_fails(self) -> None:
         entry = _make_entry(
@@ -170,14 +170,14 @@ class TestOneShotOptions(unittest.IsolatedAsyncioTestCase):
         with patch.object(AsyncSmartRemoteClient, "async_push_webhooks", failing):
             await self._setup(entry)
         self.assertIs(entry.options[CONF_TRIGGER_RESYNC], True)
-        await async_unload_entry(self.hass, entry)
+        await unload_via_ha(self.hass, entry)
 
     def test_concurrent_user_options_change_is_not_overwritten(self) -> None:
         """Si l'utilisateur a changé les options depuis le setup, rien n'est effacé."""
         entry = _make_entry(self.server, "concurrent", {CONF_DELETE_DEVICES: ["a"]})
-        self.hass.config_entries.async_add(entry)
+        entry.add_to_hass(self.hass)
         self.hass.data[DOMAIN] = {entry.entry_id: {OPTIONS_AT_SETUP: {CONF_DELETE_DEVICES: ["a"]}}}
-        entry.options = {CONF_DELETE_DEVICES: ["a", "b"]}  # nouvelle demande de l'utilisateur
+        self.hass.config_entries.async_update_entry(entry, options={CONF_DELETE_DEVICES: ["a", "b"]})  # nouvelle demande de l'utilisateur
 
         self.assertFalse(async_clear_one_shot_options(self.hass, entry, {CONF_DELETE_DEVICES: object()}))
         self.assertEqual(entry.options[CONF_DELETE_DEVICES], ["a", "b"])
@@ -189,14 +189,22 @@ class TestOneShotOptions(unittest.IsolatedAsyncioTestCase):
         await update_listener(self.hass, entry)
         self.hass.config_entries.async_reload.assert_not_awaited()
 
-        entry.options = {**entry.options, CONF_ENTITIES: ["light.cuisine"]}
-        await update_listener(self.hass, entry)
+        # Le vrai HA appelle lui-même l'écouteur de mise à jour
+        self.hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_ENTITIES: ["light.cuisine"]})
+        await self.hass.async_block_till_done()
         self.hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
-        await async_unload_entry(self.hass, entry)
+        await unload_via_ha(self.hass, entry)
 
 
-class TestServiceSchemas(unittest.TestCase):
+class TestServiceSchemas(UnittestAssertions):
     """Validation des paramètres des services."""
+
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
 
     def test_set_carousel_order_schema(self) -> None:
         data = SET_CAROUSEL_ORDER_SCHEMA({"items": [" Panasonic TV ", {"id": "x", "name": "X"}], "pin_ha_first": "true"})
@@ -227,12 +235,17 @@ class TestServiceSchemas(unittest.TestCase):
             SET_CUSTOM_UI_LAYOUT_SCHEMA({"device": "Bose", "raw_layout": ["pas", "un", "objet"]})
 
 
-class TestServiceRegistrationAndTargeting(unittest.IsolatedAsyncioTestCase):
+class TestServiceRegistrationAndTargeting(UnittestAssertions):
     """Enregistrement unique des services et choix de la télécommande ciblée."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.assertTrue(await async_setup(self.hass, {}))
+        yield
+
 
     def _add_remote(self, entry_id: str) -> MagicMock:
         client = MagicMock(spec=AsyncSmartRemoteClient)
@@ -254,9 +267,9 @@ class TestServiceRegistrationAndTargeting(unittest.IsolatedAsyncioTestCase):
         await server.start()
         try:
             entry = _make_entry(server, "unload", {CONF_AUTO_SYNC_WEBHOOKS: False})
-            self.hass.config_entries.async_add(entry)
-            await async_setup_entry(self.hass, entry)
-            await async_unload_entry(self.hass, entry)
+            entry.add_to_hass(self.hass)
+            await setup_via_ha(self.hass, entry)
+            await unload_via_ha(self.hass, entry)
         finally:
             await server.stop()
 
@@ -294,7 +307,3 @@ class TestServiceRegistrationAndTargeting(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(vol.Invalid):
             await self._call(SERVICE_SET_CAROUSEL_ORDER, {"items": "pas une liste"})
         client.async_update_carousel_order.assert_not_awaited()
-
-
-if __name__ == "__main__":
-    unittest.main()

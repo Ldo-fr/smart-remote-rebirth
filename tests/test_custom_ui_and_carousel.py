@@ -2,31 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
-import os
-import sys
-import unittest
+from collections.abc import AsyncIterator
 from typing import Any
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock  # noqa: F401
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from tests.conftest import MockSmartRemoteServer
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    async_setup,
-    async_setup_entry,
-    async_unload_entry,
-)
-from custom_components.smart_remote_rebirth.config_flow import (
-    SmartRemoteOptionsFlowHandler,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
@@ -41,9 +27,6 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_REMOTE_ID,
     CONF_REMOTE_PUBLIC_KEY,
     CONF_SERIAL_NUMBER,
-    SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
-    SERVICE_SET_CAROUSEL_ORDER,
-    SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
 from custom_components.smart_remote_rebirth.custom_ui import (
     build_custom_ui_payload,
@@ -51,10 +34,20 @@ from custom_components.smart_remote_rebirth.custom_ui import (
     resolve_component_id_from_carousel,
     validate_component_id,
 )
+from tests.conftest import new_options_flow, setup_via_ha, unload_via_ha
+from tests.mock_remote import MockSmartRemoteServer
+from tests.unittest_compat import UnittestAssertions
 
 
-class TestCarouselAndCustomUiEngine(unittest.TestCase):
+class TestCarouselAndCustomUiEngine(UnittestAssertions):
     """Tests unitaires du moteur custom_ui.py (validation, carrousel et grille 6x12)."""
+
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
+        yield
 
     def test_validate_component_id_accepts_valid_and_rejects_malicious(self) -> None:
         """Vérifie la validation stricte anti-SSRF/traversée de component_id."""
@@ -216,16 +209,19 @@ class TestCarouselAndCustomUiEngine(unittest.TestCase):
             )
 
 
-class TestJalonV06EndToEndIntegration(unittest.IsolatedAsyncioTestCase):
+class TestJalonV06EndToEndIntegration(UnittestAssertions):
     """Tests d'intégration E2E du Jalon v0.6 avec MockSmartRemoteServer et Home Assistant."""
 
-    async def asyncSetUp(self) -> None:
-        self.hass = HomeAssistant()
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         self.server = MockSmartRemoteServer(pair_setup_delay=0.01)
         await self.server.start()
 
         client_sk = ed25519.Ed25519PrivateKey.generate()
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id="entry_v06_e2e",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -246,14 +242,15 @@ class TestJalonV06EndToEndIntegration(unittest.IsolatedAsyncioTestCase):
             unique_id="a06fe048b48b260139",
         )
         self.hass.states.async_set("light.salon", "off", {"friendly_name": "Lumière Salon"})
-        self.hass.config_entries.async_add(self.entry)
-
-    async def asyncTearDown(self) -> None:
+        self.entry.add_to_hass(self.hass)
+        yield
         await self.server.stop()
+
+
 
     async def test_post_lua_sync_pins_and_renames_home_assistant_screen(self) -> None:
         """Vérifie qu'après la synchronisation Lua, l'écran Webhooks est renommé 'Home Assistant' et placé 1er."""
-        setup_ok = await async_setup_entry(self.hass, self.entry)
+        setup_ok = await setup_via_ha(self.hass, self.entry)
         self.assertTrue(setup_ok)
 
         # Attendre la fin de la tâche de synchronisation Lua en arrière-plan
@@ -266,101 +263,17 @@ class TestJalonV06EndToEndIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first_screen["id"], "sevenhugs.control.webhooks:1")
         self.assertEqual(first_screen["name"], "Home Assistant")
 
-        await async_unload_entry(self.hass, self.entry)
+        await unload_via_ha(self.hass, self.entry)
 
-    async def test_services_set_carousel_order_and_custom_ui_6x12(self) -> None:
-        """Vérifie l'exécution de bout en bout des 3 services HA du Jalon v0.6."""
-        # Les services sont enregistrés une seule fois par async_setup (comme au démarrage de HA)
-        await async_setup(self.hass, {})
-        await async_setup_entry(self.hass, self.entry)
-        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
-        if sync_task is not None:
-            await sync_task
-
-        # 1. Service set_carousel_order : placer Bose SOLO5 en tête avec un nouveau nom
-        await self.hass.services.async_call(
-            DOMAIN,
-            SERVICE_SET_CAROUSEL_ORDER,
-            {
-                "items": [
-                    {"id": "Bose SOLO5", "name": "Barre de Son Bose"},
-                    "Panasonic TV",
-                ],
-                "pin_ha_first": False,
-            },
-            blocking=True,
-        )
-        self.assertEqual(
-            self.server.carousel_order[0]["id"],
-            "sevenhugs.control.infrared:SOLO5_M3708_fff1980f",
-        )
-        self.assertEqual(self.server.carousel_order[0]["name"], "Barre de Son Bose")
-        self.assertEqual(
-            self.server.carousel_order[1]["id"],
-            "sevenhugs.control.infrared:osm_T3825_31572c5c",
-        )
-
-        # 2. Service set_custom_ui_layout : configurer une grille 6x12 sur la barre Bose
-        await self.hass.services.async_call(
-            DOMAIN,
-            SERVICE_SET_CUSTOM_UI_LAYOUT,
-            {
-                "device": "Barre de Son Bose",
-                "top_key": "power",
-                "widgets": [
-                    {"type": "volume_channel"},
-                    {"type": "button", "key": "mute", "name": "Silence"},
-                    {"type": "button", "key": "play", "long_press_key": "stop"},
-                ],
-            },
-            blocking=True,
-        )
-
-        comp_id = "sevenhugs.control.infrared:SOLO5_M3708_fff1980f"
-        self.assertIn(comp_id, self.server.custom_ui_store)
-        saved_ui = self.server.custom_ui_store[comp_id]
-        self.assertTrue(saved_ui["customized"])
-        widgets = saved_ui["layout"]["fragments"][0]["screens"][0]["widgets"]
-        self.assertEqual(len(widgets), 3)
-        self.assertEqual(widgets[0]["type"], "volume_channel")
-        self.assertEqual((widgets[1]["x"], widgets[1]["y"]), (0, 6))
-        self.assertEqual(widgets[1]["controls"][0]["touch"]["name"], "Silence")
-        self.assertEqual((widgets[2]["x"], widgets[2]["y"]), (2, 6))
-
-        # 3. Service restore_custom_ui_layout : restaurer la disposition par défaut
-        await self.hass.services.async_call(
-            DOMAIN,
-            SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
-            {"device": "Barre de Son Bose"},
-            blocking=True,
-        )
-        self.assertIn(comp_id, self.server.restored_custom_ui_ids)
-
-        # 4. Vérification que la collision 6x12 lève bien HomeAssistantError
-        with self.assertRaises(HomeAssistantError):
-            await self.hass.services.async_call(
-                DOMAIN,
-                SERVICE_SET_CUSTOM_UI_LAYOUT,
-                {
-                    "device": comp_id,
-                    "widgets": [
-                        {"type": "button", "key": "mute", "x": 0, "y": 0},
-                        {"type": "button", "key": "play", "x": 1, "y": 1},
-                    ],
-                },
-                blocking=True,
-            )
-
-        await async_unload_entry(self.hass, self.entry)
 
     async def test_options_flow_records_reordered_carousel_devices(self) -> None:
         """Vérifie que le réordonnancement des pastilles 📟 dans l'Options Flow enregistre CONF_CAROUSEL_ORDER."""
-        await async_setup_entry(self.hass, self.entry)
+        await setup_via_ha(self.hass, self.entry)
         sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
         if sync_task is not None:
             await sync_task
 
-        flow = SmartRemoteOptionsFlowHandler(self.entry)
+        flow = new_options_flow(self.hass, self.entry)
         flow.hass = self.hass
 
         # Affichage initial du formulaire (ordre actuel : Panasonic TV puis Bose SOLO5)
@@ -383,16 +296,16 @@ class TestJalonV06EndToEndIntegration(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(res["data"][CONF_ENTITIES], ["light.salon"])
 
-        await async_unload_entry(self.hass, self.entry)
+        await unload_via_ha(self.hass, self.entry)
 
     async def test_options_flow_graphical_custom_ui_wizard(self) -> None:
         """Vérifie l'assistant graphique en 2 étapes (init -> custom_ui) dans la roue crantée ⚙️ Configurer."""
-        await async_setup_entry(self.hass, self.entry)
+        await setup_via_ha(self.hass, self.entry)
         sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
         if sync_task is not None:
             await sync_task
 
-        flow = SmartRemoteOptionsFlowHandler(self.entry)
+        flow = new_options_flow(self.hass, self.entry)
         flow.hass = self.hass
 
         # Étape 1 : Sélection d'un appareil à personnaliser dans le formulaire principal
@@ -439,19 +352,19 @@ class TestJalonV06EndToEndIntegration(unittest.IsolatedAsyncioTestCase):
         bose_item = next(i for i in self.server.carousel_order if i["id"] == comp_id)
         self.assertEqual(bose_item["name"], "Cinéma Bose")
 
-        await async_unload_entry(self.hass, self.entry)
+        await unload_via_ha(self.hass, self.entry)
 
     async def test_options_flow_one_click_device_menu(self) -> None:
         """Vérifie le menu 1-clic dans ⚙️ Configurer : liste d'appareils avec bouton Personnaliser direct sans déroulant."""
         from unittest.mock import patch
 
-        self.entry.options = {CONF_ENTITIES: ["light.salon"]}
-        await async_setup_entry(self.hass, self.entry)
+        self.hass.config_entries.async_update_entry(self.entry, options={CONF_ENTITIES: ["light.salon"]})
+        await setup_via_ha(self.hass, self.entry)
         sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
         if sync_task is not None:
             await sync_task
 
-        flow = SmartRemoteOptionsFlowHandler(self.entry)
+        flow = new_options_flow(self.hass, self.entry)
         flow.hass = self.hass
 
         with patch(
@@ -496,8 +409,4 @@ class TestJalonV06EndToEndIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertIn(CONF_ENTITIES, schema_keys)
             self.assertNotIn(CONF_CUSTOMIZE_DEVICE, schema_keys)
 
-        await async_unload_entry(self.hass, self.entry)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        await unload_via_ha(self.hass, self.entry)

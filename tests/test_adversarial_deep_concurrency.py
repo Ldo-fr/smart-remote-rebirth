@@ -33,26 +33,24 @@ import asyncio
 import hashlib
 import json
 import os
-import sys
 import time
 from typing import Any
 import unittest
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock  # noqa: F401
-from tests.conftest import MockSmartRemoteServer, aiohttp
+import aiohttp
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+import pytest
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsAuthError,
     SevenhugsConnectionError,
 )
 from custom_components.smart_remote_rebirth.crypto import API_NONCE
+from tests.mock_remote import MockSmartRemoteServer
+
+# Ces tests parlent au faux appareil, qui écoute sur 127.0.0.1
+pytestmark = pytest.mark.usefixtures("socket_enabled")
 
 
 
@@ -142,7 +140,7 @@ class DeepAdversarialServer(MockSmartRemoteServer):
                 pt = ChaCha20Poly1305(server_read_key).decrypt(API_NONCE, body, None)
                 req_data = json.loads(pt.decode("utf-8"))
             except Exception as e:
-                return 400, {}, f"Decryption failure: {e}".encode("utf-8")
+                return 400, {}, f"Decryption failure: {e}".encode()
 
         self.processed_requests.append({"path": path, "req_data": req_data, "conn_id": conn_id})
 
@@ -543,7 +541,7 @@ async def _scenario_session_key_request_cap_under_concurrency() -> None:
 # ==============================================================================
 
 class TestDeepAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
-    """Scénarios de concurrence extrême exécutés par ``python3 -m unittest discover tests``."""
+    """Scénarios de concurrence extrême."""
 
     async def test_extreme_burst_100_concurrent_requests(self) -> None:
         await _scenario_extreme_burst_100_concurrent_requests()
@@ -562,7 +560,3 @@ class TestDeepAdversarialConcurrency(unittest.IsolatedAsyncioTestCase):
 
     async def test_session_key_request_cap_under_concurrency(self) -> None:
         await _scenario_session_key_request_cap_under_concurrency()
-
-
-if __name__ == "__main__":
-    unittest.main()

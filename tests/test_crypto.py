@@ -11,16 +11,10 @@ Valide :
 from __future__ import annotations
 
 import hashlib
-import os
-import sys
 
-# Injection de l'environnement de test
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import tests.conftest  # Configure le path et les shims si besoin
-
-import pytest
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+import pytest
 
 from custom_components.smart_remote_rebirth.crypto import (
     API_NONCE,
@@ -308,68 +302,3 @@ def test_session_nonces() -> None:
         enc = chacha.encrypt(nonce, data, None)
         dec = chacha.decrypt(nonce, enc, None)
         assert dec == data
-
-
-def run_all_tests() -> int:
-    """Exécute l'ensemble des tests unitaires de crypto.py et rapporte le bilan."""
-    tests = [
-        test_tlv8_primitive_types,
-        test_tlv8_chunking_large_payload,
-        test_tlv8_reassembly_roundtrip,
-        test_tlv8_malformed_headers_raise_value_error,
-        test_big_integer_conversion_roundtrip,
-        test_big_integer_to_bytes_high_bit_set,
-        test_big_integer_to_bytes_leading_zero_hash,
-        test_pad_to_n,
-        test_rfc5054_group_parameters,
-        test_srp_m1_m2_proof_calculation,
-        test_srp_invalid_server_b_mod_n_raises,
-        test_hkdf_sha512_derivation,
-        test_chacha20_encrypt_decrypt_roundtrip,
-        test_chacha20_tampered_ciphertext_raises_invalid_tag,
-        test_session_nonces,
-    ]
-    passed = 0
-    failed = 0
-    print(f"\n=== Lancement de {len(tests)} tests pour test_crypto.py ===")
-    for test_fn in tests:
-        try:
-            test_fn()
-            print(f"  [PASS] {test_fn.__name__}")
-            passed += 1
-        except Exception as e:
-            print(f"  [FAIL] {test_fn.__name__}: {e}")
-            failed += 1
-
-    print(f"=== Bilan test_crypto.py : {passed} réussis, {failed} échoués ===\n")
-    return failed
-
-
-def load_tests(loader: Any, standard_tests: Any, pattern: Any) -> Any:
-    """Protocole de découverte unittest pour exécuter les tests sans dépendance externe."""
-    import unittest
-    suite = unittest.TestSuite()
-    tests = [
-        test_tlv8_primitive_types,
-        test_tlv8_chunking_large_payload,
-        test_tlv8_reassembly_roundtrip,
-        test_tlv8_malformed_headers_raise_value_error,
-        test_big_integer_conversion_roundtrip,
-        test_big_integer_to_bytes_high_bit_set,
-        test_big_integer_to_bytes_leading_zero_hash,
-        test_pad_to_n,
-        test_rfc5054_group_parameters,
-        test_srp_m1_m2_proof_calculation,
-        test_srp_invalid_server_b_mod_n_raises,
-        test_hkdf_sha512_derivation,
-        test_chacha20_encrypt_decrypt_roundtrip,
-        test_chacha20_tampered_ciphertext_raises_invalid_tag,
-        test_session_nonces,
-    ]
-    for fn in tests:
-        suite.addTest(unittest.FunctionTestCase(fn))
-    return suite
-
-
-if __name__ == "__main__":
-    sys.exit(run_all_tests())

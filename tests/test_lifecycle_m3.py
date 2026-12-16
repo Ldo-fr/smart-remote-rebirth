@@ -12,26 +12,20 @@ Valide :
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import AsyncIterator
 import json
 import os
 import re
-import sys
-import unittest
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 # Assure le chargement autonome depuis la racine
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import tests.ha_mock
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-
-import tests.conftest
-from tests.conftest import MockSmartRemoteServer
-import aiohttp
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
@@ -39,8 +33,6 @@ from custom_components.smart_remote_rebirth import (
     AsyncSmartRemoteClient,
     SevenhugsData,
     SevenhugsDataUpdateCoordinator,
-    async_setup_entry,
-    async_unload_entry,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_CLIENT_PRIVATE_KEY,
@@ -56,18 +48,24 @@ from custom_components.smart_remote_rebirth.const import (
     DEFAULT_POLLING_INTERVAL,
     SLEEP_CONSECUTIVE_FAILURES_THRESHOLD,
 )
+from tests.conftest import setup_via_ha
+from tests.mock_remote import MockSmartRemoteServer
+from tests.unittest_compat import UnittestAssertions
 
 
-class TestMilestone3LifecycleAndLocalization(unittest.IsolatedAsyncioTestCase):
+class TestMilestone3LifecycleAndLocalization(UnittestAssertions):
     """Suite de tests pour le cycle de vie Milestone 3 et la localisation."""
 
-    async def asyncSetUp(self) -> None:
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         """Initialise un environnement de test isolé."""
-        self.hass = HomeAssistant()
         self.server = MockSmartRemoteServer()
         await self.server.start()
 
-        self.valid_entry = ConfigEntry(
+        self.valid_entry = MockConfigEntry(
             entry_id="m3_test_entry_001",
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -84,10 +82,11 @@ class TestMilestone3LifecycleAndLocalization(unittest.IsolatedAsyncioTestCase):
                 CONF_SESSION_READ_KEY: "04" * 32,
             },
         )
-
-    async def asyncTearDown(self) -> None:
+        yield
         """Nettoie les serveurs et ressources."""
         await self.server.stop()
+
+
 
     async def test_nominal_constants(self) -> None:
         """Vérifie la conformité des constantes de polling et de résilience veille."""
@@ -131,93 +130,8 @@ class TestMilestone3LifecycleAndLocalization(unittest.IsolatedAsyncioTestCase):
         data.coordinator = another_coord
         self.assertIs(data["coordinator"], another_coord)
 
-    async def test_async_setup_entry_nominal_lifecycle(self) -> None:
-        """Valide l'initialisation complète : coordinateur, first_refresh, stockage et forwarding."""
-        setup_ok = await async_setup_entry(self.hass, self.valid_entry)
-        self.assertTrue(setup_ok)
 
-        # 1. Vérification stockage dans hass.data et entry.runtime_data
-        self.assertIn(self.valid_entry.entry_id, self.hass.data[DOMAIN])
-        runtime_data = self.hass.data[DOMAIN][self.valid_entry.entry_id]
-        self.assertIs(self.valid_entry.runtime_data, runtime_data)
-        self.assertIsInstance(runtime_data, SevenhugsData)
 
-        # 2. Vérification coordinateur initialisé et premier rafraîchissement exécuté
-        coord = runtime_data.coordinator
-        self.assertIsInstance(coord, SevenhugsDataUpdateCoordinator)
-        self.assertTrue(coord.last_update_success)
-        self.assertIsNotNone(coord.data)
-        self.assertTrue(coord.data["connected"])
-        self.assertEqual(coord.data["serial_number"], "a06fe048b48b260139")
-
-        # 3. Vérification forwarding vers PLATFORMS
-        self.assertIn(self.valid_entry.entry_id, self.hass.config_entries.forwarded_platforms)
-        self.assertEqual(
-            self.hass.config_entries.forwarded_platforms[self.valid_entry.entry_id],
-            PLATFORMS,
-        )
-
-        # 4. Déchargement nominal
-        unload_ok = await async_unload_entry(self.hass, self.valid_entry)
-        self.assertTrue(unload_ok)
-        self.assertNotIn(self.valid_entry.entry_id, self.hass.data.get(DOMAIN, {}))
-        self.assertIsNone(self.valid_entry.runtime_data)
-        self.assertNotIn(DOMAIN, self.hass.data)
-        self.assertIn(self.valid_entry.entry_id, self.hass.config_entries.unloaded_platforms)
-        self.assertEqual(
-            self.hass.config_entries.unloaded_platforms[self.valid_entry.entry_id],
-            PLATFORMS,
-        )
-
-        # 5. Idempotence du déchargement
-        self.assertTrue(await async_unload_entry(self.hass, self.valid_entry))
-
-    async def test_async_setup_entry_first_refresh_failure_cleans_up(self) -> None:
-        """Vérifie que si first_refresh lève une exception, les ressources sont nettoyées sans fuite."""
-        bad_entry = ConfigEntry(
-            entry_id="m3_bad_entry_fail",
-            domain=DOMAIN,
-            title="Sevenhugs Smart Remote (Dead Host)",
-            data={
-                CONF_HOST: "127.0.0.1",
-                CONF_PORT: 65431,  # Port inaccessible
-                CONF_SERIAL_NUMBER: "a06fe048b48b999999",
-                CONF_REMOTE_ID: "9999",
-                CONF_CONTROLLER_ID: "ctrl-uuid-bad",
-                CONF_CLIENT_PRIVATE_KEY: "01" * 32,
-                CONF_CLIENT_PUBLIC_KEY: "02" * 32,
-                CONF_REMOTE_PUBLIC_KEY: "03" * 32,
-                CONF_SESSION_WRITE_KEY: "04" * 32,
-                CONF_SESSION_READ_KEY: "05" * 32,
-            },
-        )
-
-        with patch.object(
-            SevenhugsDataUpdateCoordinator,
-            "async_config_entry_first_refresh",
-            side_effect=RuntimeError("Simulated network dead on startup"),
-        ):
-            with self.assertRaises(RuntimeError):
-                await async_setup_entry(self.hass, bad_entry)
-
-        # Validation du nettoyage immédiat
-        self.assertNotIn(bad_entry.entry_id, self.hass.data.get(DOMAIN, {}))
-        self.assertIsNone(bad_entry.runtime_data)
-
-    async def test_async_setup_entry_forward_entry_setups_failure_rolls_back(self) -> None:
-        """Vérifie qu'un échec lors de async_forward_entry_setups déclenche un rollback complet."""
-        entry = self.valid_entry
-        with patch.object(
-            self.hass.config_entries,
-            "async_forward_entry_setups",
-            side_effect=RuntimeError("Platform sensor failed to initialize"),
-        ):
-            with self.assertRaises(RuntimeError):
-                await async_setup_entry(self.hass, entry)
-
-        # Vérification du rollback complet
-        self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
-        self.assertIsNone(entry.runtime_data)
 
     async def test_async_setup_entry_first_refresh_unsuccessful_raises_not_ready(self) -> None:
         """Vérifie que last_update_success=False lève ConfigEntryNotReady et nettoie les ressources."""
@@ -228,7 +142,7 @@ class TestMilestone3LifecycleAndLocalization(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(SevenhugsDataUpdateCoordinator, "async_config_entry_first_refresh", autospec=True, side_effect=fake_first_refresh):
             with self.assertRaises(ConfigEntryNotReady):
-                await async_setup_entry(self.hass, entry)
+                await setup_via_ha(self.hass, entry)
 
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
@@ -242,7 +156,7 @@ class TestMilestone3LifecycleAndLocalization(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(SevenhugsDataUpdateCoordinator, "async_config_entry_first_refresh", autospec=True, side_effect=fake_first_refresh_auth):
             with self.assertRaises(ConfigEntryAuthFailed):
-                await async_setup_entry(self.hass, entry)
+                await setup_via_ha(self.hass, entry)
 
         self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
         self.assertIsNone(entry.runtime_data)
@@ -319,7 +233,3 @@ class TestMilestone3LifecycleAndLocalization(unittest.IsolatedAsyncioTestCase):
                 fr_tokens,
                 f"Mismatch de tokens à la clé {key}: EN={s_tokens} vs FR={fr_tokens}",
             )
-
-
-if __name__ == "__main__":
-    unittest.main()

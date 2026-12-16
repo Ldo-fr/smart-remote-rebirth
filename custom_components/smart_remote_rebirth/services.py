@@ -12,19 +12,9 @@ from collections.abc import Mapping
 import logging
 from typing import Any
 
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import voluptuous as vol
-
-try:
-    from homeassistant.core import HomeAssistant
-    from homeassistant.exceptions import HomeAssistantError
-except ImportError:
-    HomeAssistant = Any  # type: ignore[misc,assignment]
-    HomeAssistantError = Exception  # type: ignore[misc,assignment]
-
-try:
-    from homeassistant.exceptions import ServiceValidationError
-except ImportError:
-    ServiceValidationError = HomeAssistantError  # type: ignore[misc,assignment]
 
 from .const import (
     CONF_PIN_HA_FIRST,

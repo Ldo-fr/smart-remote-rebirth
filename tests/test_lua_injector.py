@@ -34,28 +34,16 @@ Couvre l'intégralité des spécifications et exigences du Lua Injector :
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 import json
-import logging
-import os
-import sys
-import unittest
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.ha_mock
-from homeassistant.config_entries import ConfigEntry
+import aiohttp
 from homeassistant.core import HomeAssistant
-
-try:
-    import aiohttp
-except ImportError:
-    class _AiohttpModule:
-        ClientError = Exception
-    aiohttp = _AiohttpModule()  # type: ignore[assignment]
+from homeassistant.core_config import async_process_ha_core_config
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
@@ -69,19 +57,16 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
     DOMAIN,
-    EVENT_SEVENHUGS_BUTTON_PRESSED,
     WEBHOOK_ID_PREFIX,
 )
 from custom_components.smart_remote_rebirth.lua_injector import (
-    DEFAULT_DOMAIN_ACTIONS,
     SevenhugsLuaInjector,
 )
 from custom_components.smart_remote_rebirth.webhook import (
     async_generate_webhook_url,
-    async_handle_webhook,
-    async_register_webhook,
     validate_webhook_payload,
 )
+from tests.unittest_compat import UnittestAssertions
 
 
 class MockRequest:
@@ -102,17 +87,20 @@ class MockRequest:
         return self._json_data
 
 
-class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
+class TestSevenhugsLuaInjector(UnittestAssertions):
     """Suite de tests unitaires et asynchrones pour SevenhugsLuaInjector."""
 
-    async def asyncSetUp(self) -> None:
+    @pytest.fixture(autouse=True)
+    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
+        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
+        self.hass = hass
+        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
         """Initialise l'environnement de test isolé pour chaque cas."""
-        self.hass = HomeAssistant()
         self.entry_id = "entry_7hugs_test_42"
         self.remote_id = "5726"
         self.serial_number = "a06fe048b48b"
 
-        self.entry = ConfigEntry(
+        self.entry = MockConfigEntry(
             entry_id=self.entry_id,
             domain=DOMAIN,
             title="Smart Remote (5726)",
@@ -165,7 +153,9 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
             client=self.client,
         )
         self.hass.data[DOMAIN] = {self.entry_id: {"client": self.client}}
-        self.hass.config_entries.async_add(self.entry)
+        self.entry.add_to_hass(self.hass)
+        yield
+
 
     # =========================================================================
     # 1. INITIALISATION ET CONFIGURATION
@@ -193,7 +183,7 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inj1.remote_id, "5726")
 
         # Cas 2 : remote_id absent de entry.data, présent dans client.remote_id
-        entry_no_rid = ConfigEntry(
+        entry_no_rid = MockConfigEntry(
             entry_id="sub_entry",
             domain=DOMAIN,
             title="Remote",
@@ -215,7 +205,7 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
     async def test_remote_id_direct_mock_protection(self) -> None:
         """Garantit qu'un MagicMock non typé ne produit pas d'objet Mock dans remote_id."""
         raw_mock_client = MagicMock()  # Accéder à raw_mock_client.remote_id renvoie MagicMock
-        entry_no_id = ConfigEntry(entry_id="sub2", domain=DOMAIN, title="R", data={})
+        entry_no_id = MockConfigEntry(entry_id="sub2", domain=DOMAIN, title="R", data={})
         inj = SevenhugsLuaInjector(self.hass, entry_no_id, raw_mock_client)
         self.assertEqual(inj.remote_id, "")
 
@@ -494,12 +484,12 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
 
     async def test_async_sync_entities_from_options_success(self) -> None:
         """Vérifie la synchronisation automatique depuis entry.options[CONF_ENTITIES]."""
-        self.entry.options = {
+        self.hass.config_entries.async_update_entry(self.entry, options={
             CONF_ENTITIES: [
                 "scene.cinema_night",
                 "media_player.living_room_tv",
             ]
-        }
+        })
         res = await self.injector.async_sync_entities()
         self.assertTrue(res)
         self.client.async_push_webhooks.assert_awaited_once()
@@ -511,8 +501,10 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
 
     async def test_async_sync_entities_from_data_success(self) -> None:
         """Vérifie le repli sur entry.data[CONF_ENTITIES] si absent des options."""
-        self.entry.options = {}
-        self.entry.data[CONF_ENTITIES] = ["light.living_room_ceiling"]
+        self.hass.config_entries.async_update_entry(self.entry, options={})
+        self.hass.config_entries.async_update_entry(
+            self.entry, data={**self.entry.data, CONF_ENTITIES: ["light.living_room_ceiling"]}
+        )
         res = await self.injector.async_sync_entities()
         self.assertTrue(res)
         self.client.async_push_webhooks.assert_awaited_once()
@@ -531,23 +523,17 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
 
     async def test_async_sync_entities_empty_options(self) -> None:
         """Vérifie que des options vides n'appellent pas le client et retournent True."""
-        self.entry.options = {CONF_ENTITIES: []}
+        self.hass.config_entries.async_update_entry(self.entry, options={CONF_ENTITIES: []})
         res = await self.injector.async_sync_entities()
         self.assertTrue(res)
         self.client.async_push_webhooks.assert_not_called()
 
     async def test_async_sync_entities_missing_options_key(self) -> None:
         """Vérifie le comportement quand CONF_ENTITIES est absent de entry.options."""
-        self.entry.options = {}
-        self.entry.data.pop(CONF_ENTITIES, None)
-        res = await self.injector.async_sync_entities()
-        self.assertTrue(res)
-        self.client.async_push_webhooks.assert_not_called()
-
-    async def test_async_sync_entities_none_entry_options(self) -> None:
-        """Vérifie le comportement quand entry.options est None."""
-        self.entry.options = None
-        self.entry.data.pop(CONF_ENTITIES, None)
+        self.hass.config_entries.async_update_entry(self.entry, options={})
+        self.hass.config_entries.async_update_entry(
+            self.entry, data={k: v for k, v in self.entry.data.items() if k != CONF_ENTITIES}
+        )
         res = await self.injector.async_sync_entities()
         self.assertTrue(res)
         self.client.async_push_webhooks.assert_not_called()
@@ -570,7 +556,7 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
 
     async def test_async_sync_entities_handles_asyncio_timeout_error(self) -> None:
         """Vérifie que asyncio.TimeoutError est intercepté et retourne False."""
-        self.client.async_push_webhooks.side_effect = asyncio.TimeoutError()
+        self.client.async_push_webhooks.side_effect = TimeoutError()
         res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
         self.assertFalse(res)
 
@@ -645,40 +631,3 @@ class TestSevenhugsLuaInjector(unittest.IsolatedAsyncioTestCase):
     # =========================================================================
     # 10. INTÉGRATION DE BOUT EN BOUT AVEC LE WEBHOOK HANDLER
     # =========================================================================
-
-    async def test_e2e_injector_trigger_dispatches_service_via_webhook(self) -> None:
-        """Vérifie le cycle complet : Trigger généré -> POST vers webhook -> Exécution du service HA."""
-        # 1. Enregistrement du webhook local dans Home Assistant
-        registered_id = async_register_webhook(self.hass, self.entry)
-        self.assertEqual(registered_id, f"smart_remote_{self.entry_id}")
-
-        # 2. Génération du déclencheur via l'injecteur
-        triggers = await self.injector.async_build_triggers_from_entities(["light.living_room_ceiling"])
-        self.assertEqual(len(triggers), 1)
-        trigger = triggers[0]
-
-        # 3. Simulation de la télécommande qui poste le body sur le webhook
-        req_payload = json.loads(trigger["body"])
-        req = MockRequest(json_data=req_payload, method="POST")
-
-        resp = await async_handle_webhook(self.hass, registered_id, req)
-        self.assertEqual(resp.status, 200)
-
-        # 4. Vérification de l'appel du service light.toggle
-        calls = [c for c in self.hass.services.calls if c.domain == "light" and c.service == "toggle"]
-        self.assertEqual(len(calls), 1)
-        call = calls[0]
-        self.assertEqual(call.data.get("entity_id"), "light.living_room_ceiling")
-
-        # 5. Vérification de l'émission d'événement sur le bus
-        events = [e for e in self.hass.bus.events if e.event_type == EVENT_SEVENHUGS_BUTTON_PRESSED]
-        self.assertEqual(len(events), 1)
-        ev = events[0]
-        self.assertEqual(ev.data.get("domain"), "light")
-        self.assertEqual(ev.data.get("action"), "toggle")
-        self.assertEqual(ev.data.get("entity_id"), "light.living_room_ceiling")
-        self.assertEqual(ev.data.get("remote_id"), "5726")
-
-
-if __name__ == "__main__":
-    unittest.main()

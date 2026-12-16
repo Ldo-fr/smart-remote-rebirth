@@ -16,8 +16,8 @@ from pytest_homeassistant_custom_component.common import async_capture_events, a
 
 from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, DOMAIN, EVENT_BUTTON_PRESSED
 from custom_components.smart_remote_rebirth.webhook import async_get_legacy_webhook_id, async_get_webhook_id
+from tests.conftest import async_set_options
 from tests.mock_remote import MockSmartRemoteServer
-from tests_ha.conftest import async_set_options
 
 ClientFactory = Callable[[], Awaitable[TestClient]]
 

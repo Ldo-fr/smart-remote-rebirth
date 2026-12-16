@@ -14,8 +14,8 @@ import pytest
 
 from custom_components.smart_remote_rebirth.const import CONF_CONTROLLER_ID, CONF_ENTITIES, DOMAIN
 from custom_components.smart_remote_rebirth.webhook import async_get_webhook_id
+from tests.conftest import PIN, async_start_pairing
 from tests.mock_remote import MockSmartRemoteServer
-from tests_ha.conftest import PIN, async_start_pairing
 
 
 def _pair_session(hass: HomeAssistant, flow_id: str):

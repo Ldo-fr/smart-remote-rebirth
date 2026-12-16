@@ -13,25 +13,11 @@ import logging
 from typing import Any
 
 import aiohttp
-
-try:
-    from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant
-    from homeassistant.exceptions import (
-        ConfigEntryAuthFailed,
-        ConfigEntryNotReady,
-        HomeAssistantError,
-    )
-    from homeassistant.helpers.aiohttp_client import async_create_clientsession
-except ImportError:
-    ConfigEntry = Any  # type: ignore[misc,assignment]
-    HomeAssistant = Any  # type: ignore[misc,assignment]
-    ConfigEntryAuthFailed = Exception  # type: ignore[misc,assignment]
-    ConfigEntryNotReady = Exception  # type: ignore[misc,assignment]
-    HomeAssistantError = Exception  # type: ignore[misc,assignment]
-
-    def async_create_clientsession(*args: Any, **kwargs: Any) -> Any:
-        return aiohttp.ClientSession()
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .client import (
     AsyncSmartRemoteClient,
@@ -78,12 +64,7 @@ from .webhook import (
 _LOGGER = logging.getLogger(__name__)
 
 # Configuration uniquement via l'interface (ConfigEntry) : pas de configuration YAML
-try:
-    from homeassistant.helpers import config_validation as cv
-
-    CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-except ImportError:
-    pass
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 __all__ = [
     "DOMAIN",

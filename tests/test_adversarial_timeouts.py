@@ -10,25 +10,22 @@ Vérifie de manière empirique et exhaustive :
 """
 
 import asyncio
-import os
-import sys
-import unittest
 from typing import Any
+import unittest
 
 # Configuration du PYTHONPATH
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-import tests.conftest
-from tests.conftest import MockSmartRemoteServer, aiohttp
+import aiohttp
 from cryptography.hazmat.primitives.asymmetric import ed25519
+import pytest
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsAuthError,
     SevenhugsConnectionError,
 )
+from tests.mock_remote import MockSmartRemoteServer
+
+# Ces tests parlent au faux appareil, qui écoute sur 127.0.0.1
+pytestmark = pytest.mark.usefixtures("socket_enabled")
 
 
 class AdversarialTimeoutServer(MockSmartRemoteServer):
@@ -83,18 +80,18 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.client.is_verified)
 
         timeout_exceptions_to_test = [
-            asyncio.TimeoutError("Timeout asyncio simulé"),
+            TimeoutError("Timeout asyncio simulé"),
             TimeoutError("Timeout built-in simulé"),
             aiohttp.ClientError("ClientError générique aiohttp"),
             aiohttp.ClientConnectionError("Connection closed/reset aiohttp"),
             aiohttp.ClientPayloadError("Payload read error aiohttp"),
         ]
 
-        orig_request = self.session.request
+        orig_request = self.session._request
 
         for injected_exc in timeout_exceptions_to_test:
             # Ré-établir la session si elle a été invalidée
-            self.session.request = orig_request
+            self.session._request = orig_request
             if not self.client.is_verified:
                 await self.client.async_pair_verify()
 
@@ -103,7 +100,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
                     raise exc_to_raise
                 return mock_req
 
-            self.session.request = make_mock(injected_exc)
+            self.session._request = make_mock(injected_exc)
 
             with self.assertRaises(SevenhugsConnectionError) as cm:
                 await self.client._raw_encrypted_request("GET", "/api/settings")
@@ -115,7 +112,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
             self.assertIs(exc.__cause__, injected_exc, "La cause d'origine doit être préservée via 'from err'")
             self.assertIn("Erreur réseau lors de GET /api/settings", str(exc))
 
-        self.session.request = orig_request
+        self.session._request = orig_request
 
     async def test_02_async_request_transparent_recovery_on_timeout(self) -> None:
         """Vérifie la reprise transparente lors d'un timeout sur la première tentative."""
@@ -123,17 +120,17 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         initial_gen = self.client.session_generation
         self.assertEqual(self.server.m1_verify_count, 1)
 
-        orig_request = self.session.request
+        orig_request = self.session._request
         injected = False
 
         def mock_req(method: str, url: str, **kwargs: Any) -> Any:
             nonlocal injected
             if "/api/" in str(url) and not injected:
                 injected = True
-                raise asyncio.TimeoutError("Timeout simulé sur tentative 0")
+                raise TimeoutError("Timeout simulé sur tentative 0")
             return orig_request(method, url, **kwargs)
 
-        self.session.request = mock_req
+        self.session._request = mock_req
 
         # Appel async_request : la tentative 0 subit le timeout, ré-exécute le handshake, tentative 1 réussit
         resp = await self.client.async_request("GET", "/api/settings")
@@ -142,20 +139,20 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.server.m1_verify_count, 2, "Un nouveau handshake Pair-Verify doit avoir été exécuté")
         self.assertEqual(self.client.session_generation, initial_gen + 1)
 
-        self.session.request = orig_request
+        self.session._request = orig_request
 
     async def test_03_async_request_persistent_timeout_encapsulation(self) -> None:
         """Vérifie qu'un timeout persistant lève SevenhugsConnectionError et jamais un TimeoutError brut."""
         await self.client.async_pair_verify()
 
-        orig_request = self.session.request
+        orig_request = self.session._request
 
         def mock_req(method: str, url: str, **kwargs: Any) -> Any:
             if "/api/" in str(url):
                 raise TimeoutError("Timeout persistant matériel")
             return orig_request(method, url, **kwargs)
 
-        self.session.request = mock_req
+        self.session._request = mock_req
 
         # L'appelant NE DOIT JAMAIS recevoir TimeoutError
         with self.assertRaises(SevenhugsConnectionError) as cm:
@@ -168,26 +165,26 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Erreur réseau lors de GET /api/settings", str(exc))
         self.assertFalse(self.client.is_verified)
 
-        self.session.request = orig_request
+        self.session._request = orig_request
 
     async def test_04_cascading_timeout_during_rehandshake(self) -> None:
         """Vérifie le comportement en cas de timeout lors du handshake de reconnexion."""
         await self.client.async_pair_verify()
 
-        orig_request = self.session.request
+        orig_request = self.session._request
         api_failed = False
 
         def mock_req(method: str, url: str, **kwargs: Any) -> Any:
             nonlocal api_failed
             if "/api/" in str(url) and not api_failed:
                 api_failed = True
-                raise asyncio.TimeoutError("Timeout API initial")
+                raise TimeoutError("Timeout API initial")
             if "/pair-verify" in str(url) and api_failed:
                 # Le handshake de reconnexion time out également
-                raise asyncio.TimeoutError("Timeout réseau lors de Pair-Verify M1")
+                raise TimeoutError("Timeout réseau lors de Pair-Verify M1")
             return orig_request(method, url, **kwargs)
 
-        self.session.request = mock_req
+        self.session._request = mock_req
 
         with self.assertRaises(SevenhugsConnectionError) as cm:
             await self.client.async_request("GET", "/api/settings")
@@ -197,7 +194,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client.is_verified)
 
         # Rétablissement : réinitialisation du mock
-        self.session.request = orig_request
+        self.session._request = orig_request
         # Vérification qu'aucun verrou n'est resté bloqué (deadlock check)
         resp = await self.client.async_request("GET", "/api/settings")
         self.assertEqual(resp.get("model"), "SR1A")
@@ -208,7 +205,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         await self.client.async_pair_verify()
         initial_gen = self.client.session_generation
 
-        orig_request = self.session.request
+        orig_request = self.session._request
         req_counter = 0
 
         def chaotic_request(method: str, url: str, **kwargs: Any) -> Any:
@@ -217,14 +214,14 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
             # Injection de pannes uniquement sur la génération initiale (tentative 0)
             if "/api/" in str(url) and self.client.session_generation == initial_gen:
                 if req_counter % 3 == 1:
-                    raise asyncio.TimeoutError("Chaotic asyncio Timeout")
+                    raise TimeoutError("Chaotic asyncio Timeout")
                 elif req_counter % 3 == 2:
                     raise TimeoutError("Chaotic built-in Timeout")
                 else:
                     raise aiohttp.ClientConnectionError("Chaotic Connection Drop")
             return orig_request(method, url, **kwargs)
 
-        self.session.request = chaotic_request
+        self.session._request = chaotic_request
 
         async def worker(idx: int) -> dict:
             return await self.client.async_request("GET", "/api/settings")
@@ -232,7 +229,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         # Salve concurrente de 30 coroutines
         results = await asyncio.gather(*(worker(i) for i in range(30)), return_exceptions=True)
 
-        self.session.request = orig_request
+        self.session._request = orig_request
 
         successes = [r for r in results if isinstance(r, dict) and r.get("battery") == 95]
         raw_timeouts = [r for r in results if isinstance(r, (TimeoutError, asyncio.TimeoutError))]
@@ -245,37 +242,33 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
 
     async def test_06_pair_setup_and_webhooks_timeouts(self) -> None:
         """Vérifie l'encapsulation de TimeoutError sur Pair-Setup (M1, M3, M5) et Push-Webhooks."""
-        orig_request = self.session.request
+        orig_request = self.session._request
 
         # 1. Timeout sur Pair-Setup M1
         def timeout_m1(*args: Any, **kwargs: Any) -> Any:
-            raise asyncio.TimeoutError("Timeout M1")
+            raise TimeoutError("Timeout M1")
 
-        self.session.request = timeout_m1
+        self.session._request = timeout_m1
         with self.assertRaises(SevenhugsConnectionError) as cm:
             await self.client.async_pair_setup_m1()
         self.assertIn("Pair-Setup M1", str(cm.exception))
 
         # 2. Timeout sur Pair-Setup Finish M3
         def timeout_m3(*args: Any, **kwargs: Any) -> Any:
-            raise asyncio.TimeoutError("Timeout M3")
+            raise TimeoutError("Timeout M3")
 
-        self.session.request = timeout_m3
+        self.session._request = timeout_m3
         with self.assertRaises(SevenhugsConnectionError) as cm:
             await self.client.async_pair_setup_finish("1234", b"\x11" * 16, b"\x22" * 384)
         self.assertIn("Pair-Setup M3", str(cm.exception))
 
         # 3. Timeout sur Push-Webhooks
         def timeout_webhooks(*args: Any, **kwargs: Any) -> Any:
-            raise asyncio.TimeoutError("Timeout Webhooks")
+            raise TimeoutError("Timeout Webhooks")
 
-        self.session.request = timeout_webhooks
+        self.session._request = timeout_webhooks
         with self.assertRaises(SevenhugsConnectionError) as cm:
             await self.client.async_push_webhooks(["Trigger|POST|http://ha:8123/webhook"])
         self.assertIsInstance(cm.exception, SevenhugsConnectionError)
 
-        self.session.request = orig_request
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.session._request = orig_request

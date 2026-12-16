@@ -127,15 +127,15 @@ Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Re
 
 ---
 
-## 🧪 Tester l'intégration localement (POC interactif)
+## 🧪 Lancer les tests
 
-Le dépôt inclut un script de démonstration autonome ne nécessitant aucune dépendance complexe :
+La suite de tests fait tourner l'intégration dans un vrai Home Assistant, face à une télécommande virtuelle qui parle le vrai protocole : aucun matériel n'est nécessaire (Python 3.14 requis).
 ```bash
-python3 tools/poc_quickstart.py
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements_test.txt
+.venv/bin/python -m pytest
 ```
-Ce script démarre un serveur Sevenhugs virtuel, initialise le composant Home Assistant, vérifie la connectivité et les métadonnées matérielles, puis simule un appui tactile avec allumage d'une ampoule HA en moins d'une seconde.
-
-*(Vous pouvez également tester directement avec une télécommande physique connectée : `python3 tools/poc_quickstart.py --ip 192.168.1.XX`).*
+Détails dans [`docs/TEST_INFRA.md`](docs/TEST_INFRA.md).
 
 ---
 
@@ -145,7 +145,7 @@ Pour les développeurs et passionnés souhaitant comprendre l'architecture ou ma
 
 - [**`docs/PRD.md`**](docs/PRD.md) : **Product Requirements Document (Source Unique de Vérité)** — vision produit, périmètre, architecture en 4 piliers, contrats d'interfaces (`smart_remote_*`) et feuille de route (v0.5 $\rightarrow$ v1.0).
 - [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md) : Spécification complète et documentée du protocole (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, endpoints `/api/*` et assistants Lua `/rom/webapp/resources/setup.lua`).
-- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md) : Suites de tests : tests contre un vrai Home Assistant (`tests_ha/`) et suite autonome (`tests/`).
+- [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md) : Suite de tests (pytest contre un vrai Home Assistant et une télécommande virtuelle).
 - [**`tools/pair_and_verify.py`**](tools/pair_and_verify.py) : Script autonome de jumelage initial en ligne de commande.
 - [**`tools/pair_verify.py`**](tools/pair_verify.py) : Test rapide de session chiffrée et extraction des dumps d'état.
 - [**`tools/sevenhugs_bridge.py`**](tools/sevenhugs_bridge.py) : Passerelle et studio Web local de configuration.
