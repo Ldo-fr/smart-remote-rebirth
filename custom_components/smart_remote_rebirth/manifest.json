@@ -15,7 +15,9 @@
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Ldo-fr/smart-remote-rebirth/issues",
-  "requirements": [],
+  "requirements": [
+    "cryptography>=41.0.0"
+  ],
   "version": "0.9.2",
   "zeroconf": [
     {

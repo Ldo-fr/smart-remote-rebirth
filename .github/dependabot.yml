@@ -1,0 +1,9 @@
+# Mises à jour automatiques des actions GitHub (versions figées par SHA dans les workflows)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
