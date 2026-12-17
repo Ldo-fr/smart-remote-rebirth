@@ -142,7 +142,7 @@ Tirée des interfaces Retrofit `com.sevenhugs.smartremote.swagger.remote.Sr*Api`
 | `SrConfigApi` | `GET` | `/api/config` | — | `ConfigInfo` | ✅ |
 | `SrConfigApi` | `POST` | `/api/config` | `HomeInfo` (configuration initiale) | — | |
 | `SrConfigApi` | `PATCH` | `/api/config` | `SmartphoneInfo` | — | |
-| `SrConfigApi` | `PUT` | `/api/config` | `ConfigInfo` (restauration) | — | |
+| `SrConfigApi` | `PUT` | `/api/config` | `ConfigInfo` (rattachement à une configuration existante, cf. § 3.2) | — | |
 | `SrDeviceApi` | `GET` | `/api/devices` | — | `List<DeviceSummary>` | ✅ |
 | `SrDeviceApi` | `POST` | `/api/devices` | `Control7H` (manifeste) | `Redirect` vers l'assistant Lua | ✅ |
 | `SrDeviceApi` | `PATCH` | `/api/devices` | `DeviceInfo` (édition) | `Redirect` vers l'assistant Lua | |
@@ -205,7 +205,8 @@ Noms de champs tels que sérialisés par Moshi. Tous les champs sont facultatifs
 
 - **`GET /api/settings`** (firmware v0.76.4) renvoie `location` (`timezone` seul), `time_convention`, `units`, `remotes`, `carousel_order`, `av_scenes_order`, `home_scenes_order` et `config_id`. Il n'y a ni batterie, ni nom, ni modèle : le numéro de série, l'adresse MAC et la version du firmware se lisent dans `remotes[0]`.
 - **`PATCH /api/settings`** doit rappeler le `config_id` renvoyé par le `GET` (le modèle `Settings` le contient, l'application l'envoie donc à chaque modification) ; sans lui, la télécommande répond `HTTP 400` `{"code":2075406,"message":"Configurations mismatch"}`. L'ordre de `carousel_order` est appliqué, mais le `name` d'un écran est ignoré : il suit le nom de l'appareil. Pour renommer un écran, l'application renvoie le `DeviceInfo` complet de l'appareil (tel que lu dans `GET /api/devices`) avec le nouveau `name`, par `PUT /api/devices` (`DeviceRepositoryImpl.renameDevice` dans l'APK) ; l'intégration fait de même, et `PUT /api/components-groups` pour un groupe (déduit, pas encore constaté sur l'appareil).
-- **`GET /api/config`** renvoie `ConfigInfo`, la clé `config_key` comprise : c'est ce qu'il faut pour restaurer la configuration avec `PUT /api/config` après une réinitialisation.
+- **`GET /api/config`** renvoie `ConfigInfo`, la clé `config_key` comprise (appareil).
+- **`PUT /api/config`** n'est appelé que par l'écran d'installation de l'application (`PushHomePresenterImpl`) : pour une télécommande neuve ou réinitialisée, l'application cherche une « Home » dans sa base locale (`HomeRepositoryImpl`, qui ne garde que `id`, `key` et `name`) et l'envoie à la télécommande pour la rattacher à cette configuration ; sans Home, elle en crée une par `POST /api/config` (`HomeInfo`). `ConfigInfo` ne contient donc ni appareils ni écrans : leur contenu ne pouvait venir que du cloud Sevenhugs (déduit de l'APK, non vérifié dans le firmware), fermé depuis 2022. Ce n'est pas un moyen de restaurer une télécommande, et l'intégration ne l'appelle pas : son service `restore_screens` réécrit à la place le carrousel (`PATCH /api/settings`, `PUT /api/devices`) et les grilles 6x12 (`PUT /api/custom/{id}`, `PUT /api/custom/restore`) sauvegardés par le bouton de sauvegarde.
 
 ## 4. Moteur d'assistants Lua embarqué (`/rom/webapp/resources/setup.lua`)
 

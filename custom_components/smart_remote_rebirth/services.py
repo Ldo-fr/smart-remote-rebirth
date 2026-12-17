@@ -12,7 +12,7 @@ from collections.abc import Mapping
 import logging
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 try:
@@ -20,11 +20,13 @@ try:
 except ImportError:  # Home Assistant antérieur à probatio, le fork de voluptuous qu'il utilise désormais
     import voluptuous as vol  # type: ignore[no-redef]
 
+from .backup import async_load_backup
 from .const import (
     CONF_PIN_HA_FIRST,
     CONF_WEBHOOK_SCREEN_NAME,
     DOMAIN,
     SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
+    SERVICE_RESTORE_SCREENS,
     SERVICE_SET_CAROUSEL_ORDER,
     SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
@@ -160,6 +162,8 @@ RESTORE_CUSTOM_UI_LAYOUT_SCHEMA = vol.All(
     _merge_alias(ATTR_DEVICE, ATTR_COMPONENT_ID),
     _require_device,
 )
+
+RESTORE_SCREENS_SCHEMA = vol.Schema(_ENTRY_ID_FIELD)
 
 
 # ============================================================================
@@ -309,18 +313,60 @@ async def _async_handle_restore_custom_ui_layout(hass: HomeAssistant, call: Any)
         ) from err
 
 
-SERVICES: tuple[tuple[str, Any, Any], ...] = (
-    (SERVICE_SET_CAROUSEL_ORDER, _async_handle_set_carousel_order, SET_CAROUSEL_ORDER_SCHEMA),
-    (SERVICE_SET_CUSTOM_UI_LAYOUT, _async_handle_set_custom_ui_layout, SET_CUSTOM_UI_LAYOUT_SCHEMA),
-    (SERVICE_RESTORE_CUSTOM_UI_LAYOUT, _async_handle_restore_custom_ui_layout, RESTORE_CUSTOM_UI_LAYOUT_SCHEMA),
+async def _async_handle_restore_screens(hass: HomeAssistant, call: Any) -> ServiceResponse:
+    """Réécrit les écrans de la dernière sauvegarde (bouton « Sauvegarder la configuration »)."""
+    data = _call_data(call)
+    runtime_data = resolve_runtime_data(hass, data.get(ATTR_ENTRY_ID))
+    entry_id = runtime_data.coordinator.entry.entry_id
+    backup = await async_load_backup(hass, entry_id)
+    if backup is None or "screens" not in backup:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_screens_backup")
+    screens = backup["screens"]
+
+    try:
+        result = await runtime_data.client.async_restore_screens(dict(screens))
+    except Exception as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="screens_restore_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
+
+    if result["missing"]:
+        _LOGGER.warning(
+            "Écrans absents de la télécommande, non restaurés : %s", ", ".join(result["missing"])
+        )
+    _LOGGER.info(
+        "Sauvegarde du %s restaurée : %d écrans, %d grilles",
+        backup["saved_at"],
+        result["screens"],
+        result["layouts"],
+    )
+    await runtime_data.coordinator.async_request_refresh()
+    return {**result, "saved_at": backup["saved_at"]}
+
+
+SERVICES: tuple[tuple[str, Any, Any, SupportsResponse], ...] = (
+    (SERVICE_SET_CAROUSEL_ORDER, _async_handle_set_carousel_order, SET_CAROUSEL_ORDER_SCHEMA, SupportsResponse.NONE),
+    (SERVICE_SET_CUSTOM_UI_LAYOUT, _async_handle_set_custom_ui_layout, SET_CUSTOM_UI_LAYOUT_SCHEMA, SupportsResponse.NONE),
+    (
+        SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
+        _async_handle_restore_custom_ui_layout,
+        RESTORE_CUSTOM_UI_LAYOUT_SCHEMA,
+        SupportsResponse.NONE,
+    ),
+    (SERVICE_RESTORE_SCREENS, _async_handle_restore_screens, RESTORE_SCREENS_SCHEMA, SupportsResponse.OPTIONAL),
 )
 
 
 def async_setup_services(hass: HomeAssistant) -> None:
     """Enregistre les services de l'intégration (appelé une seule fois depuis async_setup)."""
-    for service_name, handler, schema in SERVICES:
+    for service_name, handler, schema, supports_response in SERVICES:
 
-        async def _service(call: Any, _handler: Any = handler) -> None:
-            await _handler(hass, call)
+        async def _service(call: Any, _handler: Any = handler) -> ServiceResponse:
+            result: ServiceResponse = await _handler(hass, call)
+            return result
 
-        hass.services.async_register(DOMAIN, service_name, _service, schema=schema)
+        hass.services.async_register(
+            DOMAIN, service_name, _service, schema=schema, supports_response=supports_response
+        )

@@ -76,6 +76,9 @@ SevenhugsConnectionError = SmartRemoteConnectionError
 
 
 
+WEBHOOKS_PACKAGE_PREFIX = "sevenhugs.control.webhooks:"
+
+
 def _tlv_error(value: bytes) -> int:
     """Code d'erreur porté par le tag TLV 0x07 (entier petit-boutiste, souvent sur un octet)."""
     return int.from_bytes(value, "little")
@@ -986,6 +989,74 @@ class AsyncSmartRemoteClient:
         if new_carousel != current_carousel:
             await self._async_patch_carousel_order(settings, new_carousel)
         return new_carousel
+
+    async def async_export_screens(self) -> dict[str, Any]:
+        """Copie de ce que l'intégration sait réécrire : carrousel (ordre, noms, visibilité) et grilles 6x12.
+
+        La grille d'un écran illisible (groupe, appareil sans interface personnalisable) est ignorée ;
+        l'écran Home Assistant n'en a pas, ses boutons sont gérés par l'intégration.
+        """
+        settings = await self.async_request("GET", "/api/settings")
+        carousel = settings.get("carousel_order") if isinstance(settings, dict) else None
+        if not isinstance(carousel, list):
+            raise SmartRemoteConnectionError("Réponse de /api/settings sans carousel_order")
+        items = [dict(item) for item in carousel if isinstance(item, dict) and item.get("id")]
+
+        custom_ui: dict[str, dict[str, Any]] = {}
+        for item in items:
+            item_id = str(item["id"])
+            if item_id.startswith(WEBHOOKS_PACKAGE_PREFIX):
+                continue
+            try:
+                layout = await self.async_get_custom_ui(item_id)
+            except (SmartRemoteError, ValueError) as err:
+                _LOGGER.debug("Grille de %s non sauvegardée : %s", item_id, err)
+                continue
+            if isinstance(layout.get("layout"), dict):
+                custom_ui[item_id] = layout
+        return {"carousel_order": items, "custom_ui": custom_ui}
+
+    async def async_restore_screens(self, screens: dict[str, Any]) -> dict[str, Any]:
+        """Réécrit une copie faite par ``async_export_screens`` sur les écrans encore présents.
+
+        Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans ``missing`` ; ceux ajoutés
+        depuis restent à la suite du carrousel. Une grille d'origine (``customized`` faux) est restaurée
+        par ``PUT /api/custom/restore``.
+        """
+        settings = await self.async_request("GET", "/api/settings")
+        carousel = settings.get("carousel_order") if isinstance(settings, dict) else None
+        current_ids = {
+            str(item["id"]) for item in (carousel if isinstance(carousel, list) else [])
+            if isinstance(item, dict) and item.get("id")
+        }
+        saved_carousel = [item for item in screens.get("carousel_order") or [] if isinstance(item, dict) and item.get("id")]
+        saved_ui = screens.get("custom_ui") or {}
+        missing = sorted(
+            {str(item["id"]) for item in saved_carousel} - current_ids
+            | {str(item_id) for item_id in saved_ui} - current_ids
+        )
+
+        layouts = 0
+        for item_id, layout in saved_ui.items():
+            if item_id not in current_ids or not isinstance(layout, dict):
+                continue
+            if layout.get("customized"):
+                await self.async_set_custom_ui(item_id, layout)
+            else:
+                await self.async_restore_custom_ui(item_id)
+            layouts += 1
+
+        ordered: list[str | dict[str, Any]] = []
+        for item in saved_carousel:
+            if str(item["id"]) not in current_ids:
+                continue
+            spec: dict[str, Any] = {"id": str(item["id"]), "hidden": bool(item.get("hidden", False))}
+            if isinstance(item.get("name"), str) and item["name"].strip():
+                spec["name"] = item["name"]
+            ordered.append(spec)
+        if ordered:
+            await self.async_update_carousel_order(ordered)
+        return {"screens": len(ordered), "layouts": layouts, "missing": missing}
 
     async def _async_patch_carousel_order(self, settings: Any, carousel: list[dict[str, Any]]) -> None:
         """Envoie le nouvel ordre du carrousel.

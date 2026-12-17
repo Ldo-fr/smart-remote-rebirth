@@ -48,7 +48,7 @@ Intégration native **Home Assistant** (compatible HACS / Marketplace) et boîte
 | **Ordonnancement du carrousel & Renommage d'écrans** | ✅ Opérationnel | Réorganisation des écrans du carrousel, renommage/masquage et épinglage de l'écran Home Assistant en 1ère position via l'UI ou `smart_remote_rebirth.set_carousel_order`. |
 | **Éditeur de grilles tactiles Custom UI (`6x12`)** | ✅ Opérationnel | Accès 1-clic par appareil dans **⚙️ Configurer** (et services `set_custom_ui_layout` / `restore_custom_ui_layout`) pour personnaliser la grille `6x12` (`volume_channel`, `navigation`, `numpad`, boutons `2x2`, appui long, pagination automatique). |
 | **Injecteur d'assistants Lua** | ✅ Opérationnel | Automatisation de la configuration des boutons webhooks via le serveur HTTP embarqué de la télécommande. |
-| **Boutons de maintenance & Diagnostics HA** | ✅ Opérationnel | Entités boutons (`force_sync`, `ping`, `backup_config`) et téléchargement de diagnostic anonymisé Home Assistant (`diagnostics.py`). |
+| **Boutons de maintenance & Diagnostics HA** | ✅ Opérationnel | Entités boutons (`force_sync`, `ping`, `backup_config`), restauration des écrans depuis la sauvegarde (`restore_screens`) et téléchargement de diagnostic anonymisé Home Assistant (`diagnostics.py`). |
 | **Injection d'interfaces riches natives (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 💡 Prévu plus tard | Piste exploratoire pour réutiliser les templates graphiques d'origine (variateurs de lumière, sliders, contrôles multimédia dédiés). |
 
 ---
@@ -119,11 +119,22 @@ Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Re
      - Renommez ou masquez l'écran dans le carrousel.
      - Choisissez le bouton tout en haut de l'écran (ex. `power`), le grand bloc central (`volume_channel`, `navigation`, `arrows_trackpad`, `numpad`, `abcd` ou `none`) et vos boutons `2x2` additionnels (placés automatiquement par lignes de 3 avec création automatique d'une 2e page si la 1ère est pleine).
      - Ou sélectionnez **Restaurer l'écran d'origine** pour revenir à l'agencement usine.
-   - Pour les automatisations avancées, 3 actions (services) Home Assistant sont également disponibles dans **Outils de développement > Actions** :
+   - Pour les automatisations avancées, des actions (services) Home Assistant sont également disponibles dans **Outils de développement > Actions** :
      - `smart_remote_rebirth.set_carousel_order`
      - `smart_remote_rebirth.set_custom_ui_layout`
      - `smart_remote_rebirth.restore_custom_ui_layout`
+     - `smart_remote_rebirth.restore_screens` (voir [Sauvegarder et restaurer les écrans](#-sauvegarder-et-restaurer-les-écrans))
    - Avec plusieurs Smart Remote, ces actions exigent le champ `entry_id` (le sélecteur **Smart Remote**) pour choisir la télécommande ciblée.
+
+---
+
+## 💾 Sauvegarder et restaurer les écrans
+
+1. Appuyez sur le bouton **Sauvegarder la configuration** de la page de l'appareil. Home Assistant enregistre le carrousel (ordre, noms des écrans, écrans masqués) et la grille 6x12 de chaque appareil. Ses attributs indiquent la date de la sauvegarde et le nombre d'écrans et de grilles qu'elle contient. Chaque appui remplace la sauvegarde précédente.
+2. Pour remettre les écrans, par exemple après une mauvaise manipulation, appelez l'action `smart_remote_rebirth.restore_screens` (**Outils de développement > Actions**). Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse ; ceux ajoutés depuis restent à la fin du carrousel.
+
+> [!NOTE]
+> La sauvegarde couvre ce que l'intégration sait réécrire. Elle ne contient **pas** les appareils eux-mêmes ni leurs codes infrarouges, et ne s'applique qu'aux appareils encore présents sur la télécommande : un appareil supprimé puis rajouté reçoit en général un nouvel identifiant, donc une réinitialisation ne se rattrape pas ainsi. L'application officielle rattachait une télécommande réinitialisée à sa configuration par le cloud Sevenhugs, qui n'existe plus.
 
 ---
 
