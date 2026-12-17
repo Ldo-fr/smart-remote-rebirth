@@ -58,35 +58,49 @@
   "options": {
     "step": {
       "init": {
-        "title": "Smart Remote Configuration",
+        "title": "Smart Remote configuration",
         "description": "What do you want to change?",
         "menu_options": {
-          "carousel": "🏠 Carousel & Home Assistant entities",
-          "screen": "✏️ Rename or hide a screen"
+          "ha_screens": "🏠 Home Assistant screens",
+          "carousel": "↕️ Screen order",
+          "screen": "✏️ Rename or hide a screen",
+          "advanced": "⚙️ Advanced settings"
+        }
+      },
+      "ha_screens": {
+        "title": "Home Assistant screens",
+        "description": "Each screen groups buttons that control your entities. The number in brackets is the number of buttons.",
+        "data": {
+          "screen": "Screen"
+        }
+      },
+      "ha_screen_edit": {
+        "title": "Home Assistant screen",
+        "description": "The order of the entities gives the order of the buttons. Only this screen is sent to the remote: wake it (pick it up) to see it right away.",
+        "data": {
+          "name": "Screen name",
+          "entities": "Buttons (entities)",
+          "delete": "Delete this screen"
         }
       },
       "carousel": {
-        "title": "Carousel & Home Assistant Entities",
-        "description": "Manage devices and buttons installed on your remote:\n• Click the cross (✕) next to an item to remove it.\n• Click inside the list to search and add a Home Assistant entity.\n• Reorder items to change their order on the remote.",
+        "title": "Screen order",
+        "description": "Reorder the screens to change their order on the remote. Click ✕ next to a 📟 device to permanently delete it from the remote. 🏠 screens are deleted from **Home Assistant screens**.",
         "data": {
-          "entities": "Installed items on the remote (🏠 buttons & 📟 screens)"
-        },
-        "sections": {
-          "advanced_settings": {
-            "name": "Advanced settings",
-            "description": "Technical communication settings for the remote.",
-            "data": {
-              "webhook_screen_name": "Home Assistant screen title on remote",
-              "pin_ha_first": "Pin Home Assistant screen first in carousel",
-              "polling_interval": "Polling interval (seconds)",
-              "timeout": "Request timeout (seconds)"
-            }
-          }
+          "order": "Carousel screens"
+        }
+      },
+      "advanced": {
+        "title": "Advanced settings",
+        "description": "Communication settings. Saving also sends every Home Assistant screen to the remote again.",
+        "data": {
+          "polling_interval": "Polling interval (seconds)",
+          "timeout": "Request timeout (seconds)"
         }
       },
       "screen": {
         "title": "Rename or hide a screen",
-        "description": "Choose the screen of the remote to change. The title of the Home Assistant screen is set in **Carousel & Home Assistant entities**, under Advanced settings.",
+        "description": "Choose the remote screen to change. Home Assistant screens are renamed in **Home Assistant screens**.",
         "data": {
           "screen": "Screen"
         }
@@ -101,10 +115,12 @@
       }
     },
     "error": {
-      "cannot_connect": "The remote did not respond. Pick it up to wake it, then try again."
+      "cannot_connect": "The remote did not respond. Pick it up to wake it, then try again.",
+      "screen_name_required": "Enter a name for the screen.",
+      "screen_name_exists": "Another Home Assistant screen already has this name."
     },
     "abort": {
-      "no_screens": "No screen to rename: the remote has not been read yet, or only has the Home Assistant screen. Wake the remote and try again."
+      "no_screens": "No screen to rename: the remote hasn't been read yet, or it only has Home Assistant screens. Wake it, then try again."
     }
   },
   "entity": {
@@ -170,6 +186,13 @@
     },
     "screens_restore_failed": {
       "message": "Could not restore the screens on the Smart Remote: {error}"
+    }
+  },
+  "selector": {
+    "ha_screen": {
+      "options": {
+        "new": "➕ Add a screen"
+      }
     }
   }
 }

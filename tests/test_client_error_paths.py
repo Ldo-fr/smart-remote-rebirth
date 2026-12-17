@@ -10,6 +10,7 @@ from collections.abc import Callable
 import json
 import logging
 from typing import Any
+from unittest.mock import AsyncMock
 
 import aiohttp
 from cryptography.hazmat.primitives.asymmetric import ed25519
@@ -303,15 +304,15 @@ class TestScreensBackup:
             {"carousel_order": [{"id": "pkg:tv"}, "garbage"], "custom_ui": {"pkg:tv": {"customized": True}}}
         )
         assert orders == [[{"id": "pkg:tv", "hidden": False}]]
-        assert result == {"screens": 1, "missing": [], "webhook_screen_name": None}
+        assert result == {"screens": 1, "missing": []}
 
     async def test_restore_with_nothing_left_on_the_remote(self) -> None:
         client = make_client()
         client.async_request = route({("GET", "/api/settings"): None})  # type: ignore[method-assign]
         result = await client.async_restore_screens({"carousel_order": [{"id": "pkg:tv"}]})
-        assert result == {"screens": 0, "missing": ["pkg:tv"], "webhook_screen_name": None}
+        assert result == {"screens": 0, "missing": ["pkg:tv"]}
 
-    async def test_restore_finds_the_recreated_home_assistant_screen(self) -> None:
+    async def test_restore_finds_the_only_home_assistant_screen_without_its_name(self) -> None:
         client = make_client()
         client.async_request = route({  # type: ignore[method-assign]
             ("GET", "/api/settings"): {"carousel_order": [{"id": "pkg:tv"}, {"id": "sevenhugs.control.webhooks:new"}]},
@@ -326,9 +327,68 @@ class TestScreensBackup:
         result = await client.async_restore_screens({
             "carousel_order": [{"id": "sevenhugs.control.webhooks:old", "name": " Maison "}, {"id": "pkg:tv"}],
         })
+        # Le nom d'un écran Home Assistant vient des options : il n'est pas réécrit
         assert orders == [[
-            {"id": "sevenhugs.control.webhooks:new", "hidden": False, "name": " Maison "},
+            {"id": "sevenhugs.control.webhooks:new", "hidden": False},
             {"id": "pkg:tv", "hidden": False},
         ]]
         assert result["missing"] == []
-        assert result["webhook_screen_name"] == "Maison"
+
+    async def test_restore_finds_home_assistant_screens_by_name(self) -> None:
+        client = make_client()
+        client.async_request = route({  # type: ignore[method-assign]
+            ("GET", "/api/settings"): {"carousel_order": [
+                {"id": "sevenhugs.control.webhooks:a"}, {"id": "sevenhugs.control.webhooks:b"}, {"id": "pkg:tv"},
+            ]},
+        })
+        orders: list[Any] = []
+
+        async def update(items: Any, **kwargs: Any) -> list[Any]:
+            orders.append(items)
+            return []
+
+        client.async_update_carousel_order = update  # type: ignore[method-assign]
+        result = await client.async_restore_screens(
+            {"carousel_order": [
+                {"id": "pkg:tv"},
+                {"id": "sevenhugs.control.webhooks:old2", "name": "Chambre", "hidden": True},
+                {"id": "sevenhugs.control.webhooks:old1", "name": "Salon"},
+                {"id": "sevenhugs.control.webhooks:old3", "name": "Garage"},
+            ]},
+            {"salon": "sevenhugs.control.webhooks:a", "Chambre ": "sevenhugs.control.webhooks:b"},
+        )
+        assert [item["id"] for item in orders[0]] == [
+            "pkg:tv", "sevenhugs.control.webhooks:b", "sevenhugs.control.webhooks:a",
+        ]
+        assert orders[0][1]["hidden"] is True
+        assert result["missing"] == ["sevenhugs.control.webhooks:old3"]
+
+    async def test_new_webhook_screen_is_found_by_comparing_the_carousel(self) -> None:
+        client = make_client()
+        carousels = [
+            {"carousel_order": [{"id": "sevenhugs.control.webhooks:a"}]},
+            {"carousel_order": [{"id": "sevenhugs.control.webhooks:a"}, {"id": "sevenhugs.control.webhooks:b"}]},
+        ]
+
+        async def request(method: str, path: str, *args: Any, **kwargs: Any) -> Any:
+            return carousels.pop(0)
+
+        client.async_request = request  # type: ignore[method-assign]
+        client.async_push_webhooks = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        assert await client.async_create_webhook_screen([]) == "sevenhugs.control.webhooks:b"
+
+    async def test_webhook_screen_creation_fails_when_nothing_appears(self) -> None:
+        client = make_client()
+        client.async_request = route({("GET", "/api/settings"): {"carousel_order": []}})  # type: ignore[method-assign]
+        client.async_push_webhooks = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        with pytest.raises(SmartRemoteConnectionError, match="introuvable"):
+            await client.async_create_webhook_screen([])
+        client.async_push_webhooks = AsyncMock(return_value=False)  # type: ignore[method-assign]
+        with pytest.raises(SmartRemoteConnectionError, match="n'a pas créé"):
+            await client.async_create_webhook_screen([])
+
+    async def test_webhook_screen_list_needs_the_carousel(self) -> None:
+        client = make_client()
+        client.async_request = route({("GET", "/api/settings"): {"no": "carousel"}})  # type: ignore[method-assign]
+        with pytest.raises(SmartRemoteConnectionError, match="carousel_order"):
+            await client.async_list_webhook_screens()

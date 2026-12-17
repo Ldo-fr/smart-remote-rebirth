@@ -101,7 +101,7 @@ class SmartRemoteForceSyncButton(SmartRemoteBaseEntity, ButtonEntity):
         if injector is None:
             return
         _LOGGER.info("Synchronisation forcée : renvoi des boutons vers %s", self.entity_id or self.name)
-        if not await injector.async_sync_entities():
+        if not await injector.async_sync_screens():
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="buttons_push_failed")
 
 

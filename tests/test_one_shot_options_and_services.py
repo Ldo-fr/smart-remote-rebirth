@@ -45,6 +45,7 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_PORT,
     CONF_REMOTE_ID,
     CONF_REMOTE_PUBLIC_KEY,
+    CONF_SCREENS,
     CONF_SERIAL_NUMBER,
     CONF_SESSION_READ_KEY,
     CONF_SESSION_WRITE_KEY,
@@ -59,7 +60,7 @@ from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from custom_components.smart_remote_rebirth.services import (
     SET_CAROUSEL_ORDER_SCHEMA,
 )
-from tests.conftest import setup_via_ha, unload_via_ha
+from tests.conftest import screens_option, setup_via_ha, unload_via_ha
 from tests.mock_remote import MockSmartRemoteServer
 from tests.unittest_compat import UnittestAssertions
 
@@ -152,10 +153,11 @@ class TestOneShotOptions(UnittestAssertions):
         entry = _make_entry(
             self.server, "resync_ok", {CONF_ENTITIES: ["light.salon"], CONF_TRIGGER_RESYNC: True, CONF_AUTO_SYNC_WEBHOOKS: False}
         )
-        with patch.object(AsyncSmartRemoteClient, "async_push_webhooks", AsyncMock(return_value=True)):
+        created = AsyncMock(return_value="sevenhugs.control.webhooks:new")
+        with patch.object(AsyncSmartRemoteClient, "async_create_webhook_screen", created):
             await self._setup(entry)
         self.assertIs(entry.options[CONF_TRIGGER_RESYNC], False)
-        self.assertEqual(entry.options[CONF_ENTITIES], ["light.salon"])
+        self.assertEqual(entry.options[CONF_SCREENS][0]["entities"], ["light.salon"])
         self.hass.config_entries.async_reload.assert_not_awaited()
         await unload_via_ha(self.hass, entry)
 
@@ -164,7 +166,7 @@ class TestOneShotOptions(UnittestAssertions):
             self.server, "resync_fail", {CONF_ENTITIES: ["light.salon"], CONF_TRIGGER_RESYNC: True, CONF_AUTO_SYNC_WEBHOOKS: False}
         )
         failing = AsyncMock(side_effect=SmartRemoteConnectionError("Remote asleep"))
-        with patch.object(AsyncSmartRemoteClient, "async_push_webhooks", failing):
+        with patch.object(AsyncSmartRemoteClient, "async_create_webhook_screen", failing):
             await self._setup(entry)
         self.assertIs(entry.options[CONF_TRIGGER_RESYNC], True)
         await unload_via_ha(self.hass, entry)
@@ -193,7 +195,7 @@ class TestOneShotOptions(UnittestAssertions):
         self.hass.config_entries.async_reload.assert_not_awaited()
 
         # Le vrai HA appelle lui-même l'écouteur de mise à jour
-        self.hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_ENTITIES: ["light.cuisine"]})
+        self.hass.config_entries.async_update_entry(entry, options={**entry.options, **screens_option(["light.cuisine"])})
         await self.hass.async_block_till_done()
         self.hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
         await unload_via_ha(self.hass, entry)

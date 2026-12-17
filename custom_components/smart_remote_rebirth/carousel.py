@@ -11,13 +11,13 @@ def merge_carousel_order(
     current_carousel: Sequence[Mapping[str, Any]],
     ordered_items: Sequence[str | Mapping[str, Any]] | None = None,
     *,
-    webhook_screen_name: str | None = None,
+    names: Mapping[str, str] | None = None,
     pin_ha_first: bool = False,
 ) -> list[dict[str, Any]]:
     """Réordonne et met à jour `carousel_order` de manière non-destructive.
 
-    - Applique optionnellement le renommage de l'écran `sevenhugs.control.webhooks:*`
-      et son épinglage en 1ère position (`pin_ha_first=True`).
+    - Renomme les écrans cités dans `names` (identifiant → nom) sans les déplacer, et épingle
+      optionnellement les écrans Home Assistant `sevenhugs.control.webhooks:*` en tête (`pin_ha_first=True`).
     - Réordonne les écrans cités dans `ordered_items` (par ID, alias 'home_assistant'/'webhooks'
       ou nom insensible à la casse) et conserve tous les écrans non cités à la suite.
     """
@@ -27,12 +27,11 @@ def merge_carousel_order(
         if isinstance(item, Mapping) and item.get("id")
     ]
 
-    # 1. Renommage éventuel de l'écran Webhooks Home Assistant
-    if isinstance(webhook_screen_name, str) and webhook_screen_name.strip():
-        clean_wh_name = webhook_screen_name.strip()
-        for item in working:
-            if str(item.get("id", "")).startswith("sevenhugs.control.webhooks:"):
-                item["name"] = clean_wh_name
+    # 1. Renommage sur place (noms des écrans Home Assistant)
+    for item in working:
+        new_name = (names or {}).get(str(item.get("id")))
+        if isinstance(new_name, str) and new_name.strip():
+            item["name"] = new_name.strip()
 
     # 2. Réordonnancement explicite selon ordered_items si fourni
     if ordered_items:
@@ -99,7 +98,7 @@ def merge_carousel_order(
 
         working = reordered
 
-    # 3. Épinglage en 1ère position de l'écran Webhooks Home Assistant si demandé
+    # 3. Épinglage en tête des écrans Home Assistant si demandé
     if pin_ha_first:
         wh_items = [
             item

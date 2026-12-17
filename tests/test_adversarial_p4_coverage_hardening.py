@@ -38,7 +38,6 @@ Exhaustive empirical white-box challenge across Phase 4 source code:
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 import json
 from typing import Any
@@ -52,20 +51,14 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    SmartRemoteAuthError,
-    SmartRemoteConnectionError,
     SmartRemoteLuaInjector,
 )
 from custom_components.smart_remote_rebirth.const import (
-    CONF_AUTO_SYNC_WEBHOOKS,
-    CONF_ENTITIES,
     CONF_HOST,
-    CONF_POLLING_INTERVAL,
     CONF_PORT,
     CONF_REMOTE_ID,
+    CONF_SCREENS,
     CONF_SERIAL_NUMBER,
-    CONF_TIMEOUT,
-    CONF_TRIGGER_RESYNC,
     EVENT_BUTTON_PRESSED,
     WEBHOOK_ID_PREFIX,
 )
@@ -80,7 +73,7 @@ from custom_components.smart_remote_rebirth.webhook import (
     validate_string,
     validate_webhook_payload,
 )
-from tests.conftest import new_config_flow, new_options_flow
+from tests.conftest import new_config_flow, screens_option
 from tests.unittest_compat import UnittestAssertions
 
 
@@ -124,7 +117,7 @@ class TestAdversarialWebhookCoverage(UnittestAssertions):
                 CONF_SERIAL_NUMBER: "SH-ADV-9999",
                 CONF_REMOTE_ID: "9999",
             },
-            options={CONF_ENTITIES: [
+            options={CONF_SCREENS: [{"id": "s1", "name": "Home Assistant", "entities": [
                 "automation.wakeup",
                 "button.doorbell",
                 "cover.curtains",
@@ -154,7 +147,7 @@ class TestAdversarialWebhookCoverage(UnittestAssertions):
                 "switch.power_strip",
                 "switch.socket",
                 "switch.two",
-            ]},
+            ]}]},
         )
         self.entry.add_to_hass(self.hass)
         self.webhook_id = f"{WEBHOOK_ID_PREFIX}{self.entry_id}"
@@ -344,9 +337,7 @@ class TestAdversarialLuaInjectorCoverage(UnittestAssertions):
                 CONF_SERIAL_NUMBER: "SH-ADV-4242",
                 CONF_REMOTE_ID: "4242",
             },
-            options={
-                CONF_ENTITIES: ["light.living_room", "switch.fan"],
-            },
+            options=screens_option(["light.living_room", "switch.fan"]),
         )
         self.mock_client = MagicMock()
         self.mock_client.keys = {CONF_REMOTE_ID: "4242"}
@@ -435,58 +426,6 @@ class TestAdversarialLuaInjectorCoverage(UnittestAssertions):
         self.assertEqual(len(triggers), 2)
         self.assertEqual({t["name"] for t in triggers}, {"light.lamp", "switch.socket"})
 
-    async def test_async_sync_entities_empty_list_returns_true(self) -> None:
-        """Verify empty entities list returns True without executing remote HTTP calls."""
-        res = await self.injector.async_sync_entities([])
-        self.assertTrue(res)
-        self.assertFalse(self.injector._pending_resync)
-        self.mock_client.async_push_webhooks.assert_not_called()
-
-    async def test_async_sync_entities_fault_injection(self) -> None:
-        """Verify comprehensive fault injection in async_sync_entities sets _pending_resync."""
-        test_entities = ["light.test_lamp"]
-
-        faults = [
-            (SmartRemoteAuthError("Session expired"), False),
-            (SmartRemoteConnectionError("Host down"), False),
-            (TimeoutError("Timeout"), False),
-            (ConnectionResetError("RST"), False),
-            (RuntimeError("Unexpected fault"), False),
-        ]
-
-        for exc, expected_result in faults:
-            with self.subTest(exc=exc):
-                self.mock_client.async_push_webhooks.side_effect = exc
-                res = await self.injector.async_sync_entities(test_entities)
-                self.assertEqual(res, expected_result)
-                self.assertTrue(self.injector._pending_resync)
-
-        # CancelledError MUST be re-raised
-        self.mock_client.async_push_webhooks.side_effect = asyncio.CancelledError()
-        with self.assertRaises(asyncio.CancelledError):
-            await self.injector.async_sync_entities(test_entities)
-
-    async def test_async_sync_entities_concurrency_lock_serialization(self) -> None:
-        """Verify concurrent sync calls are serialized through the asyncio lock."""
-        execution_order = []
-
-        async def fake_push(triggers):
-            execution_order.append("start")
-            await asyncio.sleep(0.05)
-            execution_order.append("end")
-            return True
-
-        self.mock_client.async_push_webhooks.side_effect = fake_push
-
-        task1 = asyncio.create_task(self.injector.async_sync_entities(["light.a"]))
-        task2 = asyncio.create_task(self.injector.async_sync_entities(["light.b"]))
-
-        r1, r2 = await asyncio.gather(task1, task2)
-        self.assertTrue(r1)
-        self.assertTrue(r2)
-        # Verify strictly serialized: [start, end, start, end]
-        self.assertEqual(execution_order, ["start", "end", "start", "end"])
-
 
 class TestAdversarialConfigFlowAndOptionsCoverage(UnittestAssertions):
     """Adversarial stress tests for config flow and options flow."""
@@ -511,54 +450,5 @@ class TestAdversarialConfigFlowAndOptionsCoverage(UnittestAssertions):
                 self.assertEqual(res["type"], "form")
                 self.assertEqual(res["step_id"], "pair_pin")
                 self.assertEqual(res["errors"], {"base": "invalid_pin"})
-
-    async def test_options_flow_bounds_and_defaults(self) -> None:
-        """Verify options flow validates polling interval range and trigger_resync."""
-        entry = MockConfigEntry(
-            entry_id="opt_test_1",
-            domain=DOMAIN,
-            title="Options Test Remote",
-            data={},
-            options={
-                CONF_ENTITIES: ["light.one", "switch.two"],
-                CONF_POLLING_INTERVAL: 45,
-                CONF_AUTO_SYNC_WEBHOOKS: True,
-                CONF_TIMEOUT: 12,
-            },
-        )
-        handler = new_options_flow(self.hass, entry)
-        handler.hass = self.hass
-
-        # 1. Initial form display
-        res_form = await handler.async_step_carousel()
-        self.assertEqual(res_form["type"], "form")
-        self.assertEqual(res_form["step_id"], "carousel")
-
-        # 2. Submission with valid data
-        user_input = {
-            CONF_ENTITIES: ["light.new"],
-            CONF_POLLING_INTERVAL: 60,
-            CONF_AUTO_SYNC_WEBHOOKS: False,
-            CONF_TIMEOUT: 10,
-            CONF_TRIGGER_RESYNC: True,
-        }
-        res_create = await handler.async_step_init(user_input)
-        self.assertEqual(res_create["type"], "create_entry")
-        self.assertEqual(res_create["data"], user_input)
-
-    async def test_options_flow_backward_compatibility_partial_dict(self) -> None:
-        """Verify options flow submission without Phase 4 specific keys succeeds."""
-        entry = MockConfigEntry(entry_id="legacy_entry", domain=DOMAIN, title="Legacy Remote", data={}, options={})
-        handler = new_options_flow(self.hass, entry)
-        handler.hass = self.hass
-
-        legacy_input = {
-            CONF_POLLING_INTERVAL: 30,
-            CONF_AUTO_SYNC_WEBHOOKS: True,
-            CONF_TIMEOUT: 8,
-        }
-        res = await handler.async_step_init(legacy_input)
-        self.assertEqual(res["type"], "create_entry")
-        self.assertEqual(res["data"][CONF_POLLING_INTERVAL], 30)
 
 

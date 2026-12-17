@@ -12,8 +12,7 @@ import pytest
 
 from custom_components.smart_remote_rebirth.client import SmartRemoteConnectionError
 from custom_components.smart_remote_rebirth.const import (
-    CONF_ENTITIES,
-    CONF_WEBHOOK_SCREEN_NAME,
+    CONF_SCREENS,
     DOMAIN,
     SERVICE_RESTORE_SCREENS,
     SERVICE_SET_CAROUSEL_ORDER,
@@ -157,7 +156,7 @@ async def test_restore_failure_is_translated(
 ) -> None:
     await _backup(hass, loaded_entry)
 
-    async def asleep(screens: dict[str, Any]) -> dict[str, Any]:
+    async def asleep(screens: dict[str, Any], ha_screens: Any = None) -> dict[str, Any]:
         raise SmartRemoteConnectionError("asleep")
 
     monkeypatch.setattr(loaded_entry.runtime_data.client, "async_restore_screens", asleep)
@@ -179,35 +178,37 @@ async def test_unreachable_remote_fails_the_backup(
     assert error.value.translation_key == "backup_unreachable"
 
 
-def _home_assistant_screen(remote: MockSmartRemoteServer) -> dict[str, Any]:
-    return next(item for item in remote.carousel_order if item["id"].startswith("sevenhugs.control.webhooks:"))
+def _ha_screens(remote: MockSmartRemoteServer) -> list[dict[str, Any]]:
+    return [item for item in remote.carousel_order if item["id"].startswith("sevenhugs.control.webhooks:")]
 
 
-async def test_restore_follows_the_recreated_home_assistant_screen(
+async def test_restore_finds_recreated_home_assistant_screens_by_name(
     hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
 ) -> None:
-    """Cas relevé sur la vraie télécommande : renommer l'écran Home Assistant le recrée sous un autre id."""
+    """Relevé sur la vraie télécommande : renvoyer les boutons d'un écran le recrée sous un autre id."""
     hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
-    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
-    await _backup(hass, loaded_entry)
-    saved = _home_assistant_screen(remote)
-    saved_order = [item["id"] for item in remote.carousel_order]
-
-    await async_set_options(hass, loaded_entry, **{CONF_WEBHOOK_SCREEN_NAME: "test"})
+    hass.states.async_set("switch.fan", "off", {"friendly_name": "Ventilateur"})
+    living = {"id": "living", "name": "Salon", "entities": ["light.kitchen"]}
+    bedroom = {"id": "bedroom", "name": "Chambre", "entities": ["switch.fan"]}
+    await async_set_options(hass, loaded_entry, **{CONF_SCREENS: [living, bedroom]})
     await loaded_entry.runtime_data.sync_task
-    recreated = _home_assistant_screen(remote)
-    assert recreated["id"] != saved["id"]
-    assert recreated["name"] == "test"
+    await hass.services.async_call(
+        DOMAIN, SERVICE_SET_CAROUSEL_ORDER, {"items": ["Chambre", PANASONIC, "Salon"]}, blocking=True
+    )
+    await _backup(hass, loaded_entry)
+    saved = [(item["name"], bool(item.get("hidden"))) for item in remote.carousel_order]
+
+    # Les boutons du salon changent (son appareil est recréé), puis le carrousel est bousculé
+    await async_set_options(
+        hass, loaded_entry, **{CONF_SCREENS: [{**living, "entities": ["light.kitchen", "switch.fan"]}, bedroom]}
+    )
+    await loaded_entry.runtime_data.sync_task
+    await hass.services.async_call(
+        DOMAIN, SERVICE_SET_CAROUSEL_ORDER, {"items": [BOSE, {"id": PANASONIC, "hidden": True}]}, blocking=True
+    )
 
     response = await _restore(hass)
-    await hass.async_block_till_done()
 
     assert response["missing"] == []
-    assert _home_assistant_screen(remote)["name"] == saved["name"]
-    assert [item["id"] for item in remote.carousel_order] == [
-        recreated["id"] if item_id == saved["id"] else item_id for item_id in saved_order
-    ]
-    # Le réglage suit, sans recharger l'intégration : le prochain envoi des boutons garde le nom restauré
-    assert loaded_entry.options[CONF_WEBHOOK_SCREEN_NAME] == saved["name"]
-    assert loaded_entry.runtime_data.sync_task is None or loaded_entry.runtime_data.sync_task.done()
-    assert _home_assistant_screen(remote)["id"] == recreated["id"]
+    assert [(item["name"], bool(item.get("hidden"))) for item in remote.carousel_order] == saved
+    assert len(_ha_screens(remote)) == 2

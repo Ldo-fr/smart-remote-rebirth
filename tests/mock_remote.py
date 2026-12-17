@@ -594,18 +594,15 @@ class MockSmartRemoteServer:
                 {key: str(data.get(key, "")) for key in ("name", "url", "body")}
             )
         if state == "done":
-            if not any(
-                str(item.get("id", "")).startswith("sevenhugs.control.webhooks:")
-                for item in self.carousel_order
-            ):
-                self.webhook_screens_created += 1
-                self.carousel_order.append({
-                    "hidden": False,
-                    "ui_package_id": "sevenhugs.ui.webhooks",
-                    "id": f"sevenhugs.control.webhooks:{self.webhook_screens_created}",
-                    "category": "services",
-                    "name": "Webhooks",
-                })
+            # Comme le vrai firmware : chaque passage crée un nouvel appareil, ajouté en fin de carrousel
+            self.webhook_screens_created += 1
+            self.carousel_order.append({
+                "hidden": False,
+                "ui_package_id": "sevenhugs.ui.webhooks",
+                "id": f"sevenhugs.control.webhooks:{self.webhook_screens_created}",
+                "category": "services",
+                "name": "Webhooks",
+            })
 
         resp_data = {"status": "success", "state": state}
         return 200, {"Content-Type": "application/json"}, json.dumps(resp_data).encode("utf-8")

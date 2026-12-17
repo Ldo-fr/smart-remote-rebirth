@@ -31,17 +31,15 @@ from .const import (
     CONF_AUTO_SYNC_WEBHOOKS,
     CONF_CAROUSEL_ORDER,
     CONF_DELETE_DEVICES,
+    CONF_ENTITIES,
     CONF_HOST,
+    CONF_LAST_SYNC_FINGERPRINT,
     CONF_LEGACY_WEBHOOK_PENDING,
-    CONF_PIN_HA_FIRST,
     CONF_PORT,
     CONF_TRIGGER_RESYNC,
     CONF_WEBHOOK_ID,
-    CONF_WEBHOOK_SCREEN_NAME,
     DEFAULT_AUTO_SYNC_WEBHOOKS,
-    DEFAULT_PIN_HA_FIRST,
     DEFAULT_PORT,
-    DEFAULT_WEBHOOK_SCREEN_NAME,
     DOMAIN,
     WEBHOOK_ID_PREFIX,
 )
@@ -51,6 +49,7 @@ from .coordinator import (
 from .entry_updates import REMOVE, async_clear_one_shot_options, should_skip_reload
 from .lua_injector import SmartRemoteLuaInjector
 from .runtime import SmartRemoteConfigEntry, SmartRemoteData, get_runtime_data
+from .screens import carousel_layout, get_pushed_screens, migrate_legacy_options
 from .services import async_setup_services
 from .webhook import (
     async_build_secret_webhook_id,
@@ -76,6 +75,7 @@ __all__ = [
     "SmartRemoteError",
     "SmartRemoteLuaInjector",
     "SmartRemoteData",
+    "async_migrate_entry",
     "async_setup",
     "async_setup_entry",
     "async_unload_entry",
@@ -89,6 +89,21 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     Les services sont enregistrés ici, une seule fois, et non à chaque ConfigEntry.
     """
     async_setup_services(hass)
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Convertit les entrées d'avant la 0.13 : leur unique écran Home Assistant devient une liste d'écrans.
+
+    Le premier envoi qui suit recrée l'écran et supprime l'ancien appareil Webhooks.
+    """
+    if entry.version > 1:
+        return False
+    if entry.minor_version < 2:
+        options = migrate_legacy_options(entry.options, entry.data)
+        data = {k: v for k, v in entry.data.items() if k not in (CONF_ENTITIES, CONF_LAST_SYNC_FINGERPRINT)}
+        hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=2)
+        _LOGGER.info("Écran Home Assistant de %s converti en liste d'écrans", entry.title)
     return True
 
 
@@ -189,13 +204,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartRemoteConfigEntry) 
         carousel_order_opt = options.get(CONF_CAROUSEL_ORDER)
         if isinstance(carousel_order_opt, list) and carousel_order_opt and not (trigger_resync or auto_sync):
             try:
-                wh_name = options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME)
-                pin_first = options.get(CONF_PIN_HA_FIRST, DEFAULT_PIN_HA_FIRST)
-                await client.async_update_carousel_order(
-                    carousel_order_opt,
-                    webhook_screen_name=str(wh_name) if isinstance(wh_name, str) else DEFAULT_WEBHOOK_SCREEN_NAME,
-                    pin_ha_first=bool(pin_first) if isinstance(pin_first, bool) else DEFAULT_PIN_HA_FIRST,
-                )
+                devices = {sid: state["device"] for sid, state in get_pushed_screens(entry.data).items()}
+                ordered, names = carousel_layout(options, devices)
+                await client.async_update_carousel_order(list(ordered) if ordered else None, names=names)
                 await coordinator.async_request_refresh()
             except Exception as car_err:
                 _LOGGER.warning("Erreur lors de la mise à jour de l'ordre du carrousel: %s", car_err)
@@ -214,7 +225,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartRemoteConfigEntry) 
             # différente d'un démarrage à l'autre). L'envoi attend donc la fin du démarrage.
             @callback
             def _async_start_sync(_hass: HomeAssistant) -> None:
-                runtime_data.sync_task = hass.async_create_task(injector.async_sync_entities(force=force))
+                runtime_data.sync_task = hass.async_create_task(injector.async_sync_screens(force=force))
 
             entry.async_on_unload(async_at_started(hass, _async_start_sync))
 

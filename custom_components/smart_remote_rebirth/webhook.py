@@ -24,7 +24,6 @@ except ImportError:  # Home Assistant antérieur à probatio, le fork de voluptu
     import voluptuous as vol  # type: ignore[no-redef]
 
 from .const import (
-    CONF_ENTITIES,
     CONF_LEGACY_WEBHOOK_PENDING,
     CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
@@ -36,6 +35,7 @@ from .const import (
 )
 from .entry_updates import async_update_entry_without_reload
 from .runtime import get_runtime_data
+from .screens import all_screen_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -355,27 +355,11 @@ def async_finalize_webhook_migration(hass: HomeAssistant, entry: ConfigEntry) ->
 
 
 def _extract_configured_entities(entry: Any) -> set[str] | None:
-    """Extrait l'ensemble normalisé des entity_id autorisés pour cette ConfigEntry.
-
-    Retourne un set non-vide si des entités ont été explicitement configurées par
-    l'utilisateur, ou None si aucune restriction d'entités n'est encore enregistrée.
-    """
-    if entry is None:
+    """Entités des écrans Home Assistant de la ConfigEntry (en minuscules), ou None s'il n'y en a aucune."""
+    options = getattr(entry, "options", None)
+    if not isinstance(options, Mapping):
         return None
-
-    for source_attr in ("options", "data"):
-        source = getattr(entry, source_attr, None)
-        if isinstance(source, Mapping) and CONF_ENTITIES in source:
-            raw_list = source.get(CONF_ENTITIES)
-            if isinstance(raw_list, (list, tuple, set)):
-                normalized = {
-                    str(item).strip().lower()
-                    for item in raw_list
-                    if isinstance(item, str) and item.strip() and not item.strip().startswith("sevenhugs.")
-                }
-                if normalized:
-                    return normalized
-    return None
+    return all_screen_entities(options) or None
 
 
 # ============================================================================

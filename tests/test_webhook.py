@@ -14,9 +14,9 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant_custom_component.common import async_capture_events, async_mock_service
 
-from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, EVENT_BUTTON_PRESSED
+from custom_components.smart_remote_rebirth.const import EVENT_BUTTON_PRESSED
 from custom_components.smart_remote_rebirth.webhook import async_get_legacy_webhook_id, async_get_webhook_id
-from tests.conftest import async_set_options
+from tests.conftest import async_set_options, screens_option
 from tests.mock_remote import MockSmartRemoteServer
 
 ClientFactory = Callable[[], Awaitable[TestClient]]
@@ -29,7 +29,7 @@ async def _post(client: TestClient, webhook_id: str, payload: dict[str, Any]) ->
 
 async def _expose(hass: HomeAssistant, entry: ConfigEntry, *entities: str) -> list[ServiceCall]:
     """Expose des entités à la télécommande et intercepte les appels light.turn_on."""
-    await async_set_options(hass, entry, **{CONF_ENTITIES: list(entities)})
+    await async_set_options(hass, entry, **screens_option(list(entities)))
     return async_mock_service(hass, "light", "turn_on")
 
 
@@ -278,7 +278,7 @@ async def test_malformed_json_and_get_method_are_refused(
 async def test_failing_service_still_answers_200(
     hass: HomeAssistant, loaded_entry: ConfigEntry, hass_client_no_auth: ClientFactory
 ) -> None:
-    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    await async_set_options(hass, loaded_entry, **screens_option(["light.kitchen"]))
 
     async def _failing_service(call: ServiceCall) -> None:
         raise HomeAssistantError("light offline")

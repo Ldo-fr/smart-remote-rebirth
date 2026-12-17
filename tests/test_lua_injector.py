@@ -13,11 +13,9 @@ Couvre l'intégralité des spécifications et exigences du Lua Injector :
 4. Extraction du friendly_name depuis les attributs d'état (hass.states.get) avec repli vers entity_id.
 5. Repli gracieux (fallback) si l'entité n'est pas enregistrée dans hass.states ou sans friendly_name.
 6. Validation de la conformité du payload JSON du corps (body) avec le schéma voluptuous de webhook.py.
-7. Exécution de async_sync_entities :
-   - Avec liste explicite d'entités.
-   - En lisant les entités depuis entry.options[CONF_ENTITIES].
-   - En lisant les entités depuis entry.data[CONF_ENTITIES].
-   - Gestion des listes d'entités vides (aucun crash, retour True, aucun appel réseau).
+7. Envoi des écrans (async_sync_screens) :
+   - Boutons de l'écran des options, dans l'ordre, puis ordre et nom du carrousel.
+   - Écran sans bouton non envoyé ; écrans inchangés non renvoyés sans demande explicite.
 8. Gestion d'erreurs et résilience :
    - SmartRemoteConnectionError -> retourne False sans lever d'exception.
    - TimeoutError / asyncio.TimeoutError -> retourne False sans lever d'exception.
@@ -51,7 +49,6 @@ from custom_components.smart_remote_rebirth.client import (
     SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.const import (
-    CONF_ENTITIES,
     CONF_HOST,
     CONF_PORT,
     CONF_REMOTE_ID,
@@ -67,6 +64,7 @@ from custom_components.smart_remote_rebirth.webhook import (
     async_generate_webhook_url,
     validate_webhook_payload,
 )
+from tests.conftest import screens_option
 from tests.unittest_compat import UnittestAssertions
 
 
@@ -111,12 +109,7 @@ class TestSmartRemoteLuaInjector(UnittestAssertions):
                 CONF_SERIAL_NUMBER: self.serial_number,
                 CONF_REMOTE_ID: self.remote_id,
             },
-            options={
-                CONF_ENTITIES: [
-                    "light.living_room_ceiling",
-                    "switch.kitchen_plug",
-                ],
-            },
+            options=screens_option(["light.living_room_ceiling", "switch.kitchen_plug"]),
             unique_id=self.serial_number,
         )
 
@@ -125,6 +118,8 @@ class TestSmartRemoteLuaInjector(UnittestAssertions):
         self.client.remote_id = self.remote_id
         self.client.keys = {CONF_REMOTE_ID: self.remote_id}
         self.client.async_push_webhooks = AsyncMock(return_value=True)
+        self.client.async_list_webhook_screens = AsyncMock(return_value=[])
+        self.client.async_create_webhook_screen = AsyncMock(return_value="sevenhugs.control.webhooks:new")
 
         # Pré-population du registre d'états Home Assistant
         self.hass.states.async_set(
@@ -424,148 +419,88 @@ class TestSmartRemoteLuaInjector(UnittestAssertions):
         self.assertEqual(triggers, [])
 
     # =========================================================================
-    # 7. SYNCHRONISATION ASYNCHRONE (async_sync_entities)
+    # 7. ENVOI DES ÉCRANS (async_sync_screens)
     # =========================================================================
 
-    async def test_async_sync_entities_explicit_list_success(self) -> None:
-        """Vérifie la synchronisation réussie avec une liste explicite d'entités."""
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling", "switch.kitchen_plug"])
+    async def _set_entities(self, entities: list[str]) -> None:
+        self.hass.config_entries.async_update_entry(self.entry, options=screens_option(entities))
+
+    async def test_sync_pushes_the_screen_buttons_in_order(self) -> None:
+        res = await self.injector.async_sync_screens()
         self.assertTrue(res)
-        self.client.async_push_webhooks.assert_awaited_once()
-
-        call_args = self.client.async_push_webhooks.call_args[0][0]
-        self.assertEqual(len(call_args), 2)
-        self.assertEqual(call_args[0]["name"], "Plafonnier Salon")
-        self.assertEqual(call_args[1]["name"], "Prise Cafetière")
-
-    async def test_async_sync_entities_from_options_success(self) -> None:
-        """Vérifie la synchronisation automatique depuis entry.options[CONF_ENTITIES]."""
-        self.hass.config_entries.async_update_entry(self.entry, options={
-            CONF_ENTITIES: [
-                "scene.cinema_night",
-                "media_player.living_room_tv",
-            ]
-        })
-        res = await self.injector.async_sync_entities()
-        self.assertTrue(res)
-        self.client.async_push_webhooks.assert_awaited_once()
-
-        call_args = self.client.async_push_webhooks.call_args[0][0]
-        self.assertEqual(len(call_args), 2)
-        self.assertEqual(call_args[0]["name"], "Ambiance Cinéma")
-        self.assertEqual(call_args[1]["name"], "Téléviseur Salon")
-
-    async def test_async_sync_entities_from_data_success(self) -> None:
-        """Vérifie le repli sur entry.data[CONF_ENTITIES] si absent des options."""
-        self.hass.config_entries.async_update_entry(self.entry, options={})
-        self.hass.config_entries.async_update_entry(
-            self.entry, data={**self.entry.data, CONF_ENTITIES: ["light.living_room_ceiling"]}
+        triggers = self.client.async_create_webhook_screen.call_args[0][0]
+        self.assertEqual([t["name"] for t in triggers], ["Plafonnier Salon", "Prise Cafetière"])
+        self.client.async_update_carousel_order.assert_awaited_once_with(
+            ["sevenhugs.control.webhooks:new"], names={"sevenhugs.control.webhooks:new": "Home Assistant"}
         )
-        res = await self.injector.async_sync_entities()
-        self.assertTrue(res)
-        self.client.async_push_webhooks.assert_awaited_once()
 
-    async def test_async_sync_entities_scalar_string_coercion(self) -> None:
-        """Vérifie qu'un entity_id passé sous forme de str scalaire est converti en liste."""
-        res = await self.injector.async_sync_entities("light.living_room_ceiling")  # type: ignore[arg-type]
-        self.assertTrue(res)
-        self.client.async_push_webhooks.assert_awaited_once()
+    async def test_sync_reads_other_entities_from_the_options(self) -> None:
+        await self._set_entities(["scene.cinema_night", "media_player.living_room_tv"])
+        self.assertTrue(await self.injector.async_sync_screens())
+        triggers = self.client.async_create_webhook_screen.call_args[0][0]
+        self.assertEqual([t["name"] for t in triggers], ["Ambiance Cinéma", "Téléviseur Salon"])
 
-    async def test_async_sync_entities_empty_explicit_list(self) -> None:
-        """Vérifie qu'une liste explicite vide n'appelle pas le client et retourne True."""
-        res = await self.injector.async_sync_entities([])
-        self.assertTrue(res)
-        self.client.async_push_webhooks.assert_not_called()
+    async def test_screen_without_buttons_is_not_pushed(self) -> None:
+        await self._set_entities([])
+        self.assertTrue(await self.injector.async_sync_screens())
+        self.client.async_create_webhook_screen.assert_not_called()
 
-    async def test_async_sync_entities_empty_options(self) -> None:
-        """Vérifie que des options vides n'appellent pas le client et retournent True."""
-        self.hass.config_entries.async_update_entry(self.entry, options={CONF_ENTITIES: []})
-        res = await self.injector.async_sync_entities()
-        self.assertTrue(res)
-        self.client.async_push_webhooks.assert_not_called()
-
-    async def test_async_sync_entities_missing_options_key(self) -> None:
-        """Vérifie le comportement quand CONF_ENTITIES est absent de entry.options."""
-        self.hass.config_entries.async_update_entry(self.entry, options={})
-        self.hass.config_entries.async_update_entry(
-            self.entry, data={k: v for k, v in self.entry.data.items() if k != CONF_ENTITIES}
+    async def test_unchanged_screens_send_nothing_without_force(self) -> None:
+        self.assertTrue(await self.injector.async_sync_screens())
+        self.client.reset_mock()
+        self.entry.runtime_data.coordinator = MagicMock(
+            data={"raw_settings": {"carousel_order": [{"id": "sevenhugs.control.webhooks:new"}]}}
         )
-        res = await self.injector.async_sync_entities()
-        self.assertTrue(res)
-        self.client.async_push_webhooks.assert_not_called()
-
-    async def test_async_sync_entities_returns_client_result_boolean(self) -> None:
-        """Vérifie la propagation fidèle d'un retour False du client."""
-        self.client.async_push_webhooks.return_value = False
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
-        self.assertFalse(res)
+        self.assertTrue(await self.injector.async_sync_screens(force=False))
+        self.client.async_list_webhook_screens.assert_not_called()
+        self.client.async_create_webhook_screen.assert_not_called()
 
     # =========================================================================
     # 8. RÉSILIENCE AUX ERREURS (EXCEPTION HANDLING)
     # =========================================================================
 
-    async def test_async_sync_entities_handles_sevenhugs_connection_error(self) -> None:
-        """Vérifie que SmartRemoteConnectionError est intercepté et retourne False sans crash."""
-        self.client.async_push_webhooks.side_effect = SmartRemoteConnectionError("Remote offline")
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
-        self.assertFalse(res)
+    @pytest.mark.parametrize(
+        "error",
+        [
+            SmartRemoteConnectionError("Remote offline"),
+            TimeoutError("Socket timeout"),
+            SmartRemoteAuthError("Session invalidated"),
+            aiohttp.ClientError("TCP broken"),
+            RuntimeError("Panic in emulator"),
+        ],
+    )
+    async def test_sync_errors_return_false_and_wait_for_a_retry(self, error: Exception) -> None:
+        self.client.async_create_webhook_screen.side_effect = error
+        self.assertFalse(await self.injector.async_sync_screens())
+        self.assertTrue(self.injector.pending_resync)
 
-    async def test_async_sync_entities_handles_asyncio_timeout_error(self) -> None:
-        """Vérifie que asyncio.TimeoutError est intercepté et retourne False."""
-        self.client.async_push_webhooks.side_effect = TimeoutError()
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
-        self.assertFalse(res)
-
-    async def test_async_sync_entities_handles_builtin_timeout_error(self) -> None:
-        """Vérifie que built-in TimeoutError est intercepté et retourne False."""
-        self.client.async_push_webhooks.side_effect = TimeoutError("Socket timeout")
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
-        self.assertFalse(res)
-
-    async def test_async_sync_entities_handles_sevenhugs_auth_error(self) -> None:
-        """Vérifie que SmartRemoteAuthError est intercepté et retourne False."""
-        self.client.async_push_webhooks.side_effect = SmartRemoteAuthError("Session invalidated")
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
-        self.assertFalse(res)
-
-    async def test_async_sync_entities_handles_client_error(self) -> None:
-        """Vérifie que aiohttp.ClientError est intercepté et retourne False."""
-        self.client.async_push_webhooks.side_effect = aiohttp.ClientError("TCP broken")
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
-        self.assertFalse(res)
-
-    async def test_async_sync_entities_handles_unexpected_exception(self) -> None:
-        """Vérifie qu'une exception inattendue est interceptée et retourne False sans propager."""
-        self.client.async_push_webhooks.side_effect = RuntimeError("Panic in emulator")
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
-        self.assertFalse(res)
-
-    async def test_async_sync_entities_re_raises_cancelled_error(self) -> None:
-        """Vérifie que asyncio.CancelledError est bien propagé sans être avalé."""
-        self.client.async_push_webhooks.side_effect = asyncio.CancelledError()
+    async def test_sync_re_raises_cancelled_error(self) -> None:
+        self.client.async_create_webhook_screen.side_effect = asyncio.CancelledError()
         with self.assertRaises(asyncio.CancelledError):
-            await self.injector.async_sync_entities(["light.living_room_ceiling"])
+            await self.injector.async_sync_screens()
+
+    async def test_failed_deletion_of_an_old_screen_is_not_an_error(self) -> None:
+        self.client.async_list_webhook_screens.return_value = ["sevenhugs.control.webhooks:old"]
+        self.client.async_delete_remote_items.side_effect = SmartRemoteConnectionError("asleep")
+        self.assertTrue(await self.injector.async_sync_screens())
 
     # =========================================================================
     # 9. SÉRIALISATION PAR LOCK ET NOTIFICATION COORDINATEUR
     # =========================================================================
 
-    async def test_async_sync_entities_serializes_with_lock(self) -> None:
-        """Vérifie que deux appels simultanés sont sérialisés via le verrou asyncio.Lock."""
+    async def test_sync_serializes_with_lock(self) -> None:
+        """Deux envois simultanés sont sérialisés par le verrou."""
         order: list[str] = []
 
-        async def slow_push(triggers):
+        async def slow_create(triggers):
             order.append("start")
             await asyncio.sleep(0.02)
             order.append("end")
-            return True
+            return f"sevenhugs.control.webhooks:{len(order)}"
 
-        self.client.async_push_webhooks.side_effect = slow_push
+        self.client.async_create_webhook_screen.side_effect = slow_create
 
-        task1 = asyncio.create_task(self.injector.async_sync_entities(["light.living_room_ceiling"]))
-        task2 = asyncio.create_task(self.injector.async_sync_entities(["switch.kitchen_plug"]))
-
-        res1, res2 = await asyncio.gather(task1, task2)
+        res1, res2 = await asyncio.gather(self.injector.async_sync_screens(), self.injector.async_sync_screens())
         self.assertTrue(res1)
         self.assertTrue(res2)
         self.assertEqual(order, ["start", "end", "start", "end"])
@@ -577,7 +512,7 @@ class TestSmartRemoteLuaInjector(UnittestAssertions):
 
         self.entry.runtime_data.coordinator = mock_coordinator
 
-        res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
+        res = await self.injector.async_sync_screens()
         self.assertTrue(res)
 
         # La tâche de réveil est soumise via hass.async_create_task

@@ -98,7 +98,7 @@ async def test_text_booleans_are_accepted(
 ) -> None:
     seen: dict = {}
 
-    async def update(items, *, webhook_screen_name=None, pin_ha_first=False):
+    async def update(items, *, names=None, pin_ha_first=False):
         seen["pin"] = pin_ha_first
 
     monkeypatch.setattr(loaded_entry.runtime_data.client, "async_update_carousel_order", update)

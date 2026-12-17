@@ -10,7 +10,7 @@ from typing import Any
 import aiohttp
 from homeassistant import config_entries
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import AbortFlow, section as ha_section
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import device_registry as dr, selector
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
@@ -32,25 +32,21 @@ from .const import (
     CONF_CLIENT_PUBLIC_KEY,
     CONF_CONTROLLER_ID,
     CONF_DELETE_DEVICES,
-    CONF_ENTITIES,
     CONF_HOST,
     CONF_MIN_API_VERSION,
-    CONF_PIN_HA_FIRST,
     CONF_POLLING_INTERVAL,
     CONF_PORT,
     CONF_REMOTE_ID,
     CONF_REMOTE_PUBLIC_KEY,
+    CONF_SCREENS,
     CONF_SERIAL_NUMBER,
     CONF_SESSION_READ_KEY,
     CONF_SESSION_WRITE_KEY,
     CONF_TIMEOUT,
     CONF_TRIGGER_RESYNC,
     CONF_WEBHOOK_ID,
-    CONF_WEBHOOK_SCREEN_NAME,
     DEFAULT_AUTO_SYNC_WEBHOOKS,
-    DEFAULT_ENTITIES,
     DEFAULT_EXPOSED_DOMAINS,
-    DEFAULT_PIN_HA_FIRST,
     DEFAULT_POLLING_INTERVAL,
     DEFAULT_PORT,
     DEFAULT_TIMEOUT,
@@ -62,6 +58,7 @@ from .const import (
     ERROR_PAIRING_FAILED,
     ERROR_REMOTE_BUSY,
     ERROR_TIMEOUT_CONNECT,
+    HA_SCREEN_TOKEN,
     HARDWARE_VERSION,
     MANUFACTURER,
     MAX_POLLING_INTERVAL,
@@ -70,13 +67,26 @@ from .const import (
     TIMEOUT_CONNECT_CHECK,
 )
 from .runtime import get_runtime_data
+from .screens import (
+    WEBHOOKS_PREFIX,
+    Screen,
+    get_pushed_screens,
+    get_screens,
+    new_screen_id,
+    screen_token,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-# Champs de l'écran « Renommer ou masquer un écran » des options
+# Champs des options : écran choisi, son nom, sa visibilité, ses boutons, sa suppression ; ordre du carrousel
 CONF_SCREEN = "screen"
 CONF_SCREEN_NAME = "name"
 CONF_SCREEN_HIDDEN = "hidden"
+CONF_SCREEN_ENTITIES = "entities"
+CONF_SCREEN_DELETE = "delete"
+CONF_ORDER = "order"
+# Choix « Ajouter un écran » de la liste des écrans Home Assistant
+NEW_SCREEN = "new"
 
 
 def _decode_prop(val: Any) -> str:
@@ -90,6 +100,8 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Gestionnaire du flux de configuration Smart Remote Rebirth."""
 
     VERSION = 1
+    # 2 : écrans Home Assistant multiples (options « screens »), cf. async_migrate_entry
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialise l'état interne du flux."""
@@ -365,7 +377,9 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     # l'identifiant secret sera généré au premier setup sans période de transition.
                     data={**entry_data, CONF_WEBHOOK_ID: None},
                     options={
-                        CONF_ENTITIES: list(DEFAULT_ENTITIES),
+                        CONF_SCREENS: [
+                            {"id": new_screen_id(), "name": DEFAULT_WEBHOOK_SCREEN_NAME, "entities": []}
+                        ],
                         CONF_POLLING_INTERVAL: DEFAULT_POLLING_INTERVAL,
                         CONF_AUTO_SYNC_WEBHOOKS: DEFAULT_AUTO_SYNC_WEBHOOKS,
                         CONF_TIMEOUT: DEFAULT_TIMEOUT,
@@ -518,8 +532,9 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
     def __init__(self) -> None:
         """Initialise le gestionnaire d'options ; Home Assistant fournit ``config_entry`` après l'initialisation."""
         super().__init__()
-        self._initial_remote_ids: list[str] | None = None
+        self._initial_order: list[str] | None = None
         self._selected_screen: str = ""
+        self._editing_screen: str | None = None
 
     def _get_runtime_client_and_carousel(self) -> tuple[AsyncSmartRemoteClient | None, list[dict[str, Any]]]:
         """Récupère le client actif et la liste carousel_order en cache du coordinateur."""
@@ -575,123 +590,161 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             })
         return select_options
 
-    def _get_ha_entity_options(self, selected_entities: list[str]) -> list[selector.SelectOptionDict]:
-        """Construit les options de sélection pour toutes les entités Home Assistant éligibles."""
-        allowed_domains = set(DEFAULT_EXPOSED_DOMAINS)
-        entity_map: dict[str, str] = {}
+    def _options(self) -> dict[str, Any]:
+        entry = self._entry
+        return dict(entry.options) if entry is not None else {}
 
-        for state in self.hass.states.async_all(allowed_domains):
-            ent_id = state.entity_id
-            friendly = state.attributes.get("friendly_name") or state.name
-            if isinstance(friendly, str) and friendly.strip() and friendly.strip() != ent_id:
-                entity_map[ent_id] = f"🏠 {friendly.strip()} ({ent_id})"
-            else:
-                entity_map[ent_id] = f"🏠 {ent_id}"
-
-        # Garantit que les entités déjà sélectionnées sont toujours présentes dans les options
-        for ent_id in selected_entities:
-            if isinstance(ent_id, str) and ent_id and ent_id not in entity_map:
-                entity_map[ent_id] = f"🏠 {ent_id}"
-
-        selected_set = set(selected_entities)
-        selected_opts = [
-            selector.SelectOptionDict(value=eid, label=entity_map[eid])
-            for eid in selected_entities
-            if eid in entity_map
-        ]
-        other_opts = sorted(
-            (
-                selector.SelectOptionDict(value=eid, label=label)
-                for eid, label in entity_map.items()
-                if eid not in selected_set
-            ),
-            key=lambda x: x["label"].lower(),
-        )
-        return selected_opts + other_opts
+    def _save(self, options: dict[str, Any]) -> config_entries.ConfigFlowResult:
+        """Enregistre les options ; l'intégration se recharge et n'envoie que ce qui a changé."""
+        return self.async_create_entry(title="", data=options)
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Menu d'accueil : entités et carrousel, ou renommage et masquage d'un écran."""
+        """Menu d'accueil des options."""
+        return self.async_show_menu(step_id="init", menu_options=["ha_screens", "carousel", "screen", "advanced"])
+
+    async def async_step_ha_screens(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Liste des écrans Home Assistant, et ajout d'un écran."""
         if user_input is not None:
-            return await self.async_step_carousel(user_input)
-        return self.async_show_menu(step_id="init", menu_options=["carousel", "screen"])
+            choice = str(user_input[CONF_SCREEN])
+            self._editing_screen = None if choice == NEW_SCREEN else choice
+            return await self.async_step_ha_screen_edit()
+
+        choices = [
+            selector.SelectOptionDict(value=screen["id"], label=f"🏠 {screen['name']} ({len(screen['entities'])})")
+            for screen in get_screens(self._options())
+        ]
+        # Libellé traduit par translation_key ; celui-ci ne sert que si la traduction manque
+        add_label = "➕ Ajouter un écran" if self.hass.config.language.startswith("fr") else "➕ Add a screen"
+        choices.append(selector.SelectOptionDict(value=NEW_SCREEN, label=add_label))
+        return self.async_show_form(
+            step_id="ha_screens",
+            data_schema=vol.Schema({
+                vol.Required(CONF_SCREEN): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=choices,
+                        mode=selector.SelectSelectorMode.LIST,
+                        translation_key="ha_screen",
+                    )
+                ),
+            }),
+        )
+
+    async def async_step_ha_screen_edit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Nom et boutons d'un écran Home Assistant, ou suppression de l'écran."""
+        options = self._options()
+        screens = get_screens(options)
+        current = next((s for s in screens if s["id"] == self._editing_screen), None)
+        raw_order = options.get(CONF_CAROUSEL_ORDER)
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            name = str(user_input.get(CONF_SCREEN_NAME) or "").strip()
+            entities = [str(e) for e in user_input.get(CONF_SCREEN_ENTITIES) or [] if isinstance(e, str)]
+            if current is not None and user_input.get(CONF_SCREEN_DELETE):
+                options[CONF_SCREENS] = [s for s in screens if s["id"] != current["id"]]
+                if isinstance(raw_order, list):
+                    options[CONF_CAROUSEL_ORDER] = [x for x in raw_order if x != screen_token(current["id"])]
+                return self._save(options)
+            if not name:
+                errors[CONF_SCREEN_NAME] = "screen_name_required"
+            elif any(
+                s["name"].lower() == name.lower() and (current is None or s["id"] != current["id"]) for s in screens
+            ):
+                errors[CONF_SCREEN_NAME] = "screen_name_exists"
+            elif current is None:
+                screen: Screen = {"id": new_screen_id(), "name": name, "entities": entities}
+                options[CONF_SCREENS] = [*screens, screen]
+                if isinstance(raw_order, list):
+                    options[CONF_CAROUSEL_ORDER] = [*raw_order, screen_token(screen["id"])]
+                return self._save(options)
+            else:
+                options[CONF_SCREENS] = [
+                    {"id": s["id"], "name": name, "entities": entities} if s["id"] == current["id"] else s
+                    for s in screens
+                ]
+                return self._save(options)
+
+        if user_input is not None:
+            default_name, default_entities = user_input.get(CONF_SCREEN_NAME, ""), user_input.get(CONF_SCREEN_ENTITIES, [])
+        elif current is not None:
+            default_name, default_entities = current["name"], current["entities"]
+        else:
+            default_name, default_entities = "", []
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_SCREEN_NAME, default=default_name): str,
+            vol.Optional(CONF_SCREEN_ENTITIES, default=default_entities): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=list(DEFAULT_EXPOSED_DOMAINS), multiple=True, reorder=True)
+            ),
+        }
+        if current is not None:
+            fields[vol.Optional(CONF_SCREEN_DELETE, default=False)] = bool
+        return self.async_show_form(step_id="ha_screen_edit", data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_carousel(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Formulaire dédié à la gestion des entités HA, de l'ordre du carrousel et des paramètres avancés."""
+        """Ordre des écrans du carrousel, et suppression d'appareils de la télécommande."""
+        options = self._options()
+        screens = get_screens(options)
+        ha_tokens = [screen_token(s["id"]) for s in screens]
+
         if user_input is not None:
-            processed_input = dict(user_input)
+            submitted = [str(x) for x in user_input.get(CONF_ORDER) or [] if x]
+            initial = self._initial_order or []
+            removed = [x for x in initial if not x.startswith(HA_SCREEN_TOKEN) and x not in submitted]
+            # Un écran Home Assistant se supprime depuis sa propre page : retiré de la liste, il reste à la fin
+            order = [x for x in submitted if not x.startswith(HA_SCREEN_TOKEN) or x in ha_tokens]
+            order += [x for x in ha_tokens if x not in order]
+            options[CONF_CAROUSEL_ORDER] = order
+            if removed:
+                previous = [x for x in options.get(CONF_DELETE_DEVICES) or [] if isinstance(x, str)]
+                options[CONF_DELETE_DEVICES] = list(dict.fromkeys(previous + removed))
+            return self._save(options)
 
-            # Dépliage éventuel de la section repliable "advanced_settings" (HA 2024.4+)
-            adv = processed_input.pop("advanced_settings", None)
-            if isinstance(adv, Mapping):
-                for k, v in adv.items():
-                    processed_input.setdefault(k, v)
-                processed_input.setdefault(CONF_AUTO_SYNC_WEBHOOKS, True)
-                processed_input.setdefault(CONF_TRIGGER_RESYNC, True)
-
-            # Séparation automatique entre entités HA et appareils internes de la télécommande
-            if CONF_ENTITIES in processed_input and isinstance(
-                processed_input[CONF_ENTITIES], (list, tuple, set)
-            ):
-                submitted_items = [str(x) for x in processed_input[CONF_ENTITIES] if x]
-                initial_remote_ids = self._initial_remote_ids
-                if initial_remote_ids is None:
-                    initial_remote_ids = [
-                        opt["value"]
-                        for opt in self._get_remote_carousel_options(exclude_webhooks=False)
-                    ]
-
-                if initial_remote_ids or any(x.startswith("sevenhugs.") for x in submitted_items):
-                    removed_remote = [
-                        rid for rid in initial_remote_ids if rid not in submitted_items
-                    ]
-                    kept_remote = [
-                        x for x in submitted_items if x.startswith("sevenhugs.")
-                    ]
-                    ha_entities = [
-                        x for x in submitted_items if not x.startswith("sevenhugs.")
-                    ]
-                    processed_input[CONF_ENTITIES] = ha_entities
-                    if removed_remote:
-                        existing_del = list(processed_input.get(CONF_DELETE_DEVICES) or [])
-                        processed_input[CONF_DELETE_DEVICES] = list(
-                            dict.fromkeys(existing_del + removed_remote)
-                        )
-                    original_kept_order = [
-                        rid for rid in initial_remote_ids if rid not in set(removed_remote)
-                    ]
-                    if kept_remote and kept_remote != original_kept_order:
-                        processed_input[CONF_CAROUSEL_ORDER] = kept_remote
-
-            return self.async_create_entry(title="", data=processed_input)
-
-        return await self._async_render_carousel_form(step_id="carousel")
-
-    async def _async_render_carousel_form(self, step_id: str = "carousel") -> config_entries.ConfigFlowResult:
-        """Construit et retourne le formulaire des entités HA, du carrousel et des paramètres avancés."""
         entry = self._entry
-        options = dict(entry.options) if entry is not None else {}
+        pushed = get_pushed_screens(entry.data) if entry is not None else {}
+        by_device = {state["device"]: screen_token(sid) for sid, state in pushed.items()}
+        labels = {screen_token(s["id"]): f"🏠 {s['name']}" for s in screens}
+        _client, carousel = self._get_runtime_client_and_carousel()
+        current: list[str] = []
+        for item in carousel:
+            if not isinstance(item, Mapping) or not item.get("id"):
+                continue
+            item_id = str(item["id"])
+            if item_id.startswith(WEBHOOKS_PREFIX):
+                token = by_device.get(item_id)
+                if token in labels:
+                    current.append(token)
+                continue
+            current.append(item_id)
+            labels[item_id] = f"📟 {item.get('name') or item_id}"
+        if not carousel:
+            raw_order = options.get(CONF_CAROUSEL_ORDER)
+            for token in raw_order if isinstance(raw_order, list) else []:
+                if isinstance(token, str) and token not in current and (token in labels or "." in token):
+                    current.append(token)
+                    labels.setdefault(token, f"📟 {token}")
+        current += [x for x in ha_tokens if x not in current]
+        self._initial_order = list(current)
 
-        raw_entities = options.get(CONF_ENTITIES, DEFAULT_ENTITIES)
-        if raw_entities is None:
-            ha_entities: list[str] = []
-        elif isinstance(raw_entities, (list, tuple, set)):
-            ha_entities = [
-                str(x)
-                for x in raw_entities
-                if isinstance(x, str) and x.strip() and not x.strip().startswith("sevenhugs.")
-            ]
-        else:
-            ha_entities = []
+        return self.async_show_form(
+            step_id="carousel",
+            data_schema=vol.Schema({
+                vol.Optional(CONF_ORDER, default=current): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[selector.SelectOptionDict(value=x, label=labels[x]) for x in current],
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }),
+        )
 
-        remote_options = self._get_remote_carousel_options(exclude_webhooks=bool(ha_entities))
-        remote_ids = [opt["value"] for opt in remote_options]
-        self._initial_remote_ids = list(remote_ids)
-
-        ha_options = self._get_ha_entity_options(ha_entities)
-        unified_options = remote_options + ha_options
-        default_selected = remote_ids + ha_entities
-
-        dropdown_mode = selector.SelectSelectorMode.DROPDOWN
+    async def async_step_advanced(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Réglages de communication ; enregistrer renvoie aussi tous les écrans Home Assistant."""
+        options = self._options()
+        if user_input is not None:
+            return self._save({**options, **user_input, CONF_TRIGGER_RESYNC: True})
 
         raw_polling = options.get(CONF_POLLING_INTERVAL, DEFAULT_POLLING_INTERVAL)
         default_polling = (
@@ -700,57 +753,15 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             else DEFAULT_POLLING_INTERVAL
         )
         raw_timeout = options.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)
-        default_timeout = raw_timeout if isinstance(raw_timeout, int) and raw_timeout > 0 else DEFAULT_TIMEOUT
-        raw_wh_name = options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME)
-        default_wh_name = (
-            raw_wh_name.strip()
-            if isinstance(raw_wh_name, str) and raw_wh_name.strip()
-            else DEFAULT_WEBHOOK_SCREEN_NAME
-        )
-        raw_pin_first = options.get(CONF_PIN_HA_FIRST, DEFAULT_PIN_HA_FIRST)
-        default_pin_first = raw_pin_first if isinstance(raw_pin_first, bool) else DEFAULT_PIN_HA_FIRST
-
-        data_schema = vol.Schema({
-            vol.Optional(
-                CONF_ENTITIES,
-                default=default_selected,
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=unified_options,
-                    multiple=True,
-                    custom_value=True,
-                    mode=dropdown_mode,
-                )
-            ),
-            vol.Optional("advanced_settings"): ha_section(
-                vol.Schema({
-                    vol.Optional(
-                        CONF_WEBHOOK_SCREEN_NAME,
-                        default=default_wh_name,
-                    ): str,
-                    vol.Optional(
-                        CONF_PIN_HA_FIRST,
-                        default=default_pin_first,
-                    ): bool,
-                    vol.Optional(
-                        CONF_POLLING_INTERVAL,
-                        default=default_polling,
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_POLLING_INTERVAL, max=MAX_POLLING_INTERVAL),
-                    ),
-                    vol.Optional(
-                        CONF_TIMEOUT,
-                        default=default_timeout,
-                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
-                }),
-                {"collapsed": True},
-            ),
-        })
-
+        default_timeout = raw_timeout if isinstance(raw_timeout, int) and 1 <= raw_timeout <= 60 else DEFAULT_TIMEOUT
         return self.async_show_form(
-            step_id=step_id,
-            data_schema=data_schema,
+            step_id="advanced",
+            data_schema=vol.Schema({
+                vol.Optional(CONF_POLLING_INTERVAL, default=default_polling): vol.All(
+                    vol.Coerce(int), vol.Range(min=MIN_POLLING_INTERVAL, max=MAX_POLLING_INTERVAL)
+                ),
+                vol.Optional(CONF_TIMEOUT, default=default_timeout): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
+            }),
         )
 
     async def async_step_screen(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:

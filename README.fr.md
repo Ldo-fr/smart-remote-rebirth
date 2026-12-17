@@ -45,8 +45,8 @@ Intégration native **Home Assistant** (compatible HACS / Marketplace) et boîte
 | **Contrôle bidirectionnel (Webhooks locaux)** | ✅ Opérationnel | Réception sécurisée des appuis touches sur l'écran tactile (`local_only=True`, URL de webhook secrète, seules les entités exposées sont pilotables) et déclenchement instantané des services HA (`light`, `switch`, `scene`, `media_player`, etc.). |
 | **Événements d'automatisation** | ✅ Opérationnel | Émission systématique de l'événement `smart_remote_button_pressed` sur le bus d'événements Home Assistant. |
 | **Gestion de la veille (Deep Sleep)** | ✅ Opérationnel | Tolérance aux micro-coupures Wi-Fi lors de l'endormissement de la télécommande et reconnexion transparente lors de la reprise en main ; une synchronisation des boutons échouée pendant la veille est retentée automatiquement au réveil. |
-| **Gestion des entités & Nettoyage (Options Flow)** | ✅ Opérationnel | Interface graphique pour sélectionner les entités HA à injecter et supprimer définitivement les anciens appareils/groupes de la télécommande. |
-| **Ordonnancement du carrousel & Renommage d'écrans** | ✅ Opérationnel | Réorganisation des écrans du carrousel, renommage/masquage et épinglage de l'écran Home Assistant en 1ère position via l'UI ou `smart_remote_rebirth.set_carousel_order`. |
+| **Écrans Home Assistant (Options Flow)** | ✅ Opérationnel | Un ou plusieurs écrans Home Assistant sur la télécommande, chacun avec son nom et ses boutons (les entités choisies, dans votre ordre), gérés depuis l'interface de Home Assistant. |
+| **Ordonnancement du carrousel & Renommage d'écrans** | ✅ Opérationnel | Réorganisation des écrans du carrousel (écrans Home Assistant compris), renommage/masquage et suppression définitive d'appareils via l'UI ou `smart_remote_rebirth.set_carousel_order`. |
 | **Injecteur d'assistants Lua** | ✅ Opérationnel | Automatisation de la configuration des boutons webhooks via le serveur HTTP embarqué de la télécommande. |
 | **Boutons de maintenance & Diagnostics HA** | ✅ Opérationnel | Entités boutons (`force_sync`, `ping`, `backup_config`), restauration des écrans depuis la sauvegarde (`restore_screens`) et téléchargement de diagnostic anonymisé Home Assistant (`diagnostics.py`). |
 | **Écrans riches natifs (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 🔬 Exploré, en pause | Utiliser les écrans du firmware (variateur, couleurs, contrôles multimédia) pour des entités Home Assistant. Un essai avec `emulated_hue` de Home Assistant a créé de vrais écrans lumière, mais l'allumage des lumières couleur échoue à cause d'un bug d'`emulated_hue`. Voir [`docs/PROTOCOL_AND_API.md` § 5](docs/PROTOCOL_AND_API.md). |
@@ -109,11 +109,15 @@ Une fois l'intégration installée et Home Assistant redémarré :
 
 Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Rebirth** dans **Paramètres > Appareils et services**, puis choisissez :
 
-1. **🏠 Carrousel & entités Home Assistant** :
-   - Ajoutez ou retirez les entités Home Assistant (`light`, `switch`, `scene`, `script`, `media_player`, etc.) exposées sur la télécommande.
-   - Réorganisez l'ordre des pastilles `📟` pour modifier l'ordre du carrousel sur la télécommande, ou cliquez sur `✕` sur une pastille pour supprimer définitivement l'appareil.
-   - Dans **Paramètres avancés**, réglez le titre de l'écran Home Assistant (par défaut `"Home Assistant"`) et choisissez de l'épingler en 1ère position du carrousel.
-2. **✏️ Renommer ou masquer un écran** : choisissez un écran de la télécommande, puis changez son nom ou masquez-le du carrousel. Réveillez la télécommande (prenez-la en main) avant de valider.
+1. **🏠 Écrans Home Assistant** : la liste de vos écrans Home Assistant avec leur nombre de boutons. Choisissez-en un pour le modifier, ou **➕ Ajouter un écran** :
+   - **Nom** : le titre affiché sur la télécommande (par exemple `Salon`, `Chambre`) ;
+   - **Entités** : les entités Home Assistant (`light`, `switch`, `scene`, `script`, `media_player`, etc.) affichées comme boutons sur cet écran. Faites-les glisser pour changer l'ordre des boutons ;
+   - **Supprimer cet écran** : le retire de la télécommande.
+
+   Seuls les écrans modifiés sont renvoyés à la télécommande. Un nouvel écran se place à la fin du carrousel.
+2. **↕️ Ordre des écrans** : faites glisser les pastilles `🏠` (Home Assistant) et `📟` (autres appareils de la télécommande) pour changer l'ordre du carrousel. Cliquez sur `✕` sur une pastille `📟` pour supprimer définitivement l'appareil ; un écran Home Assistant se supprime depuis son propre formulaire.
+3. **✏️ Renommer ou masquer un écran** : choisissez un écran `📟` de la télécommande, puis changez son nom ou masquez-le du carrousel. Réveillez la télécommande (prenez-la en main) avant de valider.
+4. **⚙️ Paramètres avancés** : intervalle de rafraîchissement et délai d'attente. Les enregistrer renvoie aussi tous les écrans Home Assistant.
 
 Les automatisations peuvent aussi utiliser ces actions (**Outils de développement > Actions**) :
 - `smart_remote_rebirth.set_carousel_order` : réordonner, renommer ou masquer des écrans ;
@@ -122,6 +126,8 @@ Les automatisations peuvent aussi utiliser ces actions (**Outils de développeme
 Avec plusieurs Smart Remote, ces actions exigent le champ `entry_id` (le sélecteur **Smart Remote**) pour choisir la télécommande ciblée.
 
 > [!NOTE]
+> **Mise à jour vers la 0.13 :** vos entités deviennent un premier écran Home Assistant, avec le titre que vous aviez réglé, à la place qu'il occupait dans le carrousel. L'option *Épingler en premier* disparaît : c'est l'ordre des écrans qui décide. Le champ `webhook_screen_name` de `smart_remote_rebirth.restore_screens` est retiré (les noms des écrans Home Assistant viennent désormais de leurs propres réglages) ; retirez-le de vos automatisations si vous l'utilisiez.
+>
 > **La version 0.12 a retiré l'éditeur de grilles 6x12** ainsi que les actions `set_custom_ui_layout` et `restore_custom_ui_layout`. Les grilles déjà personnalisées restent telles quelles sur la télécommande. Retirez ces actions de vos automatisations si vous les utilisiez.
 
 ---
@@ -129,7 +135,7 @@ Avec plusieurs Smart Remote, ces actions exigent le champ `entry_id` (le sélect
 ## 💾 Sauvegarder et restaurer les écrans
 
 1. Appuyez sur le bouton **Sauvegarder la configuration** de la page de l'appareil. Home Assistant enregistre le carrousel (ordre, noms des écrans, écrans masqués). Ses attributs indiquent la date de la sauvegarde et le nombre d'écrans qu'elle contient. Chaque appui remplace la sauvegarde précédente.
-2. Pour remettre les écrans, par exemple après une mauvaise manipulation, appelez l'action `smart_remote_rebirth.restore_screens` (**Outils de développement > Actions**). Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse ; ceux ajoutés depuis restent à la fin du carrousel. L'écran Home Assistant est retrouvé bien qu'il soit recréé à chaque envoi des boutons, et son réglage de titre (**⚙️ Configurer > Paramètres avancés**) reprend le nom sauvegardé.
+2. Pour remettre les écrans, par exemple après une mauvaise manipulation, appelez l'action `smart_remote_rebirth.restore_screens` (**Outils de développement > Actions**). Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse ; ceux ajoutés depuis restent à la fin du carrousel. Les écrans Home Assistant sont retrouvés par leur nom, bien que chacun soit recréé quand ses boutons sont renvoyés. La restauration ne change pas leurs noms : ils viennent de **⚙️ Configurer > 🏠 Écrans Home Assistant**.
 
 > [!NOTE]
 > La sauvegarde couvre ce que l'intégration sait réécrire. Elle ne contient **pas** les appareils eux-mêmes ni leurs codes infrarouges, et ne s'applique qu'aux appareils encore présents sur la télécommande : un appareil supprimé puis rajouté reçoit en général un nouvel identifiant, donc une réinitialisation ne se rattrape pas ainsi. L'application officielle rattachait une télécommande réinitialisée à sa configuration par le cloud Sevenhugs, qui n'existe plus.
@@ -138,10 +144,10 @@ Avec plusieurs Smart Remote, ces actions exigent le champ `entry_id` (le sélect
 
 ## 🔄 Mise à jour des données
 
-- Home Assistant interroge la télécommande sur votre réseau local toutes les **60 secondes** par défaut. Réglez cet intervalle dans **⚙️ Configurer > Paramètres avancés > Intervalle de rafraîchissement** (de 15 à 300 secondes).
+- Home Assistant interroge la télécommande sur votre réseau local toutes les **60 secondes** par défaut. Réglez cet intervalle dans **⚙️ Configurer > ⚙️ Paramètres avancés > Intervalle de rafraîchissement** (de 15 à 300 secondes).
 - La télécommande coupe son Wi-Fi quand elle se met en veille. Un sondage manqué est donc normal : elle n'est déclarée **déconnectée** qu'après **3 sondages manqués d'affilée**, et redevient connectée au sondage réussi suivant.
 - Prendre la télécommande en main ou appuyer sur l'un de ses boutons Home Assistant la réveille. L'intégration l'interroge aussitôt, et renvoie les boutons si un envoi précédent a échoué pendant sa veille.
-- Une fois Home Assistant démarré, les boutons ne sont renvoyés à la télécommande que s'ils ont changé depuis le dernier envoi réussi (entités exposées, titre de l'écran, ordre du carrousel) ou si l'écran Home Assistant n'est plus sur la télécommande. Pour les renvoyer quand même, ouvrez **⚙️ Configurer > 🏠 Carrousel & entités Home Assistant** et validez le formulaire.
+- Une fois Home Assistant démarré, un écran Home Assistant n'est renvoyé à la télécommande que si ses boutons ont changé depuis son dernier envoi réussi ou s'il n'est plus sur la télécommande. Les noms des écrans et l'ordre du carrousel s'appliquent sans renvoyer les boutons. Pour renvoyer quand même tous les écrans, validez **⚙️ Configurer > ⚙️ Paramètres avancés** ou appuyez sur le bouton **Forcer la synchronisation**.
 - Les appuis sur les boutons n'attendent pas le sondage : la télécommande appelle directement Home Assistant par le webhook.
 
 ---
@@ -185,7 +191,7 @@ automation:
 ## ⚠️ Limites connues
 
 - **Télécommande en veille :** pendant sa veille, Home Assistant ne peut pas la joindre. Les changements de carrousel, les modifications d'écran et la sauvegarde de la configuration échouent jusqu'à son réveil (prenez-la en main et réessayez).
-- **Un seul écran Home Assistant :** vos entités apparaissent comme boutons sur un unique écran « Home Assistant ». Chaque envoi remplace tous ses boutons.
+- **Renvoyer un écran le recrée :** le firmware ne sait pas modifier les boutons d'un écran existant, donc un écran Home Assistant dont les boutons ont changé est recréé (même nom et même place dans le carrousel, nouvel identifiant sur la télécommande).
 - **Firmware figé :** la télécommande tourne avec le firmware `0.76.4`, qui ne sera plus jamais mis à jour. Les fonctions qui dépendaient du cloud Sevenhugs (base de codes infrarouges, Point Mode, météo) ont disparu et ne sont pas recréées.
 - **Pas de capteur de batterie :** ce firmware ne donne ni le niveau de batterie ni l'état de charge par son API locale.
 - **Renommer un écran renomme son appareil** sur la télécommande, car le firmware tire le nom d'un écran de celui de son appareil.
@@ -202,7 +208,7 @@ automation:
 - **Les boutons de la télécommande ne font rien :**
   - vérifiez que l'entité est exposée dans **⚙️ Configurer**, car les entités non exposées sont refusées ;
   - la télécommande appelle l'URL **Réseau local** définie dans **Paramètres > Système > Réseau** : ce doit être une adresse que la télécommande peut joindre sur votre Wi-Fi ;
-  - après l'avoir changée, ouvrez **⚙️ Configurer > 🏠 Carrousel & Entités Home Assistant** et enregistrez : les boutons sont renvoyés avec la nouvelle URL.
+  - après l'avoir changée, appuyez sur **Forcer la synchronisation** (ou validez **⚙️ Configurer > ⚙️ Paramètres avancés**) : les boutons sont renvoyés avec la nouvelle URL.
 - **Home Assistant demande de s'authentifier à nouveau :** la télécommande a été réinitialisée ou a oublié Home Assistant. Suivez la notification pour l'appairer de nouveau ; les options et le webhook sont conservés.
 - **Signaler un bug :** activez les journaux de débogage, puis téléchargez les diagnostics depuis la page de l'appareil (ils ne contiennent ni clé ni secret) et joignez les deux au ticket.
 
@@ -216,7 +222,7 @@ automation:
 
 ## 🗑️ Supprimer l'intégration
 
-1. *(Facultatif)* Ouvrez **⚙️ Configurer > 🏠 Carrousel & Entités Home Assistant** et cliquez sur `✕` sur la pastille de l'écran Home Assistant pour le retirer de la télécommande. Sinon il reste dans le carrousel, mais ses boutons ne répondent plus une fois l'intégration supprimée.
+1. *(Facultatif)* Ouvrez **⚙️ Configurer > 🏠 Écrans Home Assistant** et supprimez chaque écran pour le retirer de la télécommande. Sinon ils restent dans le carrousel, mais leurs boutons ne répondent plus une fois l'intégration supprimée.
 2. Dans **Paramètres > Appareils et services**, ouvrez la carte **Smart Remote Rebirth**, cliquez sur le menu **⋮** de la télécommande puis sur **Supprimer**. Le webhook, les entités et la sauvegarde de configuration sont supprimés avec elle.
 3. Pour désinstaller aussi les fichiers : dans **HACS**, ouvrez **Smart Remote Rebirth**, cliquez sur **⋮ > Supprimer**, puis redémarrez Home Assistant. En installation manuelle, supprimez le dossier `custom_components/smart_remote_rebirth` et redémarrez.
 

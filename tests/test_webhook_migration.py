@@ -14,11 +14,11 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import async_mock_service
 
 from custom_components.smart_remote_rebirth.const import (
-    CONF_ENTITIES,
     CONF_LEGACY_WEBHOOK_PENDING,
     CONF_WEBHOOK_ID,
 )
 from custom_components.smart_remote_rebirth.webhook import async_get_legacy_webhook_id, async_get_webhook_id
+from tests.conftest import screens_option
 from tests.mock_remote import MockSmartRemoteServer
 
 ClientFactory = Callable[[], Awaitable[TestClient]]
@@ -29,7 +29,7 @@ async def _make_legacy(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Ramène l'entrée à son état d'avant la migration (pas de clé webhook_id) puis la recharge."""
     hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
     data = {k: v for k, v in entry.data.items() if k not in (CONF_WEBHOOK_ID, CONF_LEGACY_WEBHOOK_PENDING)}
-    hass.config_entries.async_update_entry(entry, data=data, options={**entry.options, CONF_ENTITIES: ["light.kitchen"]})
+    hass.config_entries.async_update_entry(entry, data=data, options={**entry.options, **screens_option(["light.kitchen"])})
     await hass.async_block_till_done()
 
 
@@ -98,7 +98,7 @@ async def test_legacy_url_keeps_working_while_the_remote_sleeps(
     # Réveil : la synchronisation réussit, l'ancienne URL est retirée sans recharger l'intégration
     remote.lua_setup_unavailable = False
     runtime_data = loaded_entry.runtime_data
-    assert await runtime_data.injector.async_sync_entities() is True
+    assert await runtime_data.injector.async_sync_screens() is True
     await hass.async_block_till_done()
 
     assert CONF_LEGACY_WEBHOOK_PENDING not in loaded_entry.data

@@ -40,15 +40,21 @@ DEFAULT_AUTO_SYNC_WEBHOOKS = True
 CONF_TIMEOUT = "timeout"
 DEFAULT_TIMEOUT = 10
 
-# Options avancées et entités exposées (Phase 4 / R3 & Jalon v0.6)
-CONF_ENTITIES = "entities"
+# Écrans Home Assistant : liste de {"id", "name", "entities"} dans les options. Chaque écran est un
+# appareil Webhooks de la télécommande, recréé sous un nouvel identifiant à chaque envoi de ses boutons.
+CONF_SCREENS = "screens"
+DEFAULT_WEBHOOK_SCREEN_NAME = "Home Assistant"
+# Ordre du carrousel : identifiants d'appareils de la télécommande et, pour les écrans Home Assistant,
+# HA_SCREEN_TOKEN suivi de l'identifiant de l'écran (stable, contrairement à celui de l'appareil)
+CONF_CAROUSEL_ORDER = "carousel_order"
+HA_SCREEN_TOKEN = "home_assistant:"
 CONF_DELETE_DEVICES = "delete_devices"
 CONF_TRIGGER_RESYNC = "trigger_resync"
-CONF_CAROUSEL_ORDER = "carousel_order"
-CONF_WEBHOOK_SCREEN_NAME = "webhook_screen_name"
+# Paramètre du service set_carousel_order : place les écrans Home Assistant en tête du carrousel
 CONF_PIN_HA_FIRST = "pin_ha_first"
-DEFAULT_WEBHOOK_SCREEN_NAME = "Home Assistant"
-DEFAULT_PIN_HA_FIRST = True
+# Options d'avant la 0.13 (un seul écran Home Assistant), converties par async_migrate_entry
+CONF_ENTITIES = "entities"
+CONF_WEBHOOK_SCREEN_NAME = "webhook_screen_name"
 
 # Services Home Assistant (Jalon v0.6)
 SERVICE_SET_CAROUSEL_ORDER = "set_carousel_order"
@@ -65,7 +71,6 @@ DEFAULT_EXPOSED_DOMAINS: list[str] = [
     "input_boolean",
     "automation",
 ]
-DEFAULT_ENTITIES: list[str] = []
 DEFAULT_TRIGGER_RESYNC: bool = False
 
 
@@ -77,9 +82,11 @@ CONF_WEBHOOK_ID = "webhook_id"
 # Ancien webhook devinable (smart_remote_<entry_id>) maintenu actif tant que les boutons déjà poussés
 # sur la télécommande n'ont pas été re-provisionnés avec l'URL secrète (première synchronisation réussie)
 CONF_LEGACY_WEBHOOK_PENDING = "legacy_webhook_pending"
-# Empreinte des boutons envoyés lors de la dernière synchronisation réussie (entités, URL, titre et
-# place de l'écran Home Assistant), persistée dans entry.data : au démarrage, des boutons inchangés ne
-# sont pas renvoyés, ce qui recréerait l'écran Home Assistant sous un nouvel identifiant
+# Écrans Home Assistant présents sur la télécommande, dans entry.data : pour chaque écran, l'appareil
+# Webhooks créé par le dernier envoi réussi et l'empreinte de ses boutons. Des boutons inchangés ne sont
+# pas renvoyés, ce qui recréerait l'écran sous un nouvel identifiant.
+CONF_PUSHED_SCREENS = "pushed_screens"
+# Empreinte de l'ordre et des noms appliqués au carrousel lors de la dernière synchronisation réussie
 CONF_LAST_SYNC_FINGERPRINT = "last_sync_fingerprint"
 
 # Ports et services réseau

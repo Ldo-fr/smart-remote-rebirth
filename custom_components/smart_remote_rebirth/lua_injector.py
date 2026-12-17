@@ -28,18 +28,15 @@ from .client import (
 )
 from .const import (
     CONF_CAROUSEL_ORDER,
-    CONF_ENTITIES,
     CONF_LAST_SYNC_FINGERPRINT,
-    CONF_PIN_HA_FIRST,
+    CONF_PUSHED_SCREENS,
     CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
     CONF_TRIGGER_RESYNC,
-    CONF_WEBHOOK_SCREEN_NAME,
-    DEFAULT_PIN_HA_FIRST,
-    DEFAULT_WEBHOOK_SCREEN_NAME,
 )
 from .entry_updates import async_clear_one_shot_options, async_update_entry_without_reload
 from .runtime import get_runtime_data
+from .screens import WEBHOOKS_PREFIX, PushedScreen, Screen, carousel_layout, get_pushed_screens, get_screens
 from .webhook import async_finalize_webhook_migration, async_generate_webhook_url
 
 _LOGGER = logging.getLogger(__name__)
@@ -84,6 +81,8 @@ class SmartRemoteLuaInjector:
         self.client = client
         self._lock = asyncio.Lock()
         self._pending_resync: bool = False
+        # Un envoi forcé qui a échoué reste forcé lors de sa nouvelle tentative
+        self._retry_forced: bool = False
 
     @property
     def pending_resync(self) -> bool:
@@ -203,170 +202,133 @@ class SmartRemoteLuaInjector:
 
         return triggers
 
-    def _get_existing_webhook_device_ids(self) -> list[str]:
-        """Retourne les identifiants d'appareils sevenhugs.control.webhooks déjà présents dans le carrousel."""
-        try:
-            runtime_data = get_runtime_data(self.hass, self.entry.entry_id)
-            coordinator = runtime_data.coordinator if runtime_data is not None else None
-            coord_data = getattr(coordinator, "data", None) if coordinator else None
-            if not isinstance(coord_data, Mapping):
-                return []
-            raw_settings = coord_data.get("raw_settings", {})
-            if not isinstance(raw_settings, Mapping):
-                return []
-            carousel = raw_settings.get("carousel_order", [])
-            if not isinstance(carousel, list):
-                return []
-            return [
-                str(item["id"])
-                for item in carousel
-                if isinstance(item, Mapping) and str(item.get("id", "")).startswith("sevenhugs.control.webhooks:")
-            ]
-        except Exception:
-            return []
+    def _get_existing_webhook_device_ids(self) -> list[str] | None:
+        """Appareils Webhooks du carrousel lu par le coordinateur, ou None s'il n'a pas encore été lu."""
+        runtime_data = get_runtime_data(self.hass, self.entry.entry_id)
+        coord_data = runtime_data.coordinator.data if runtime_data is not None else None
+        raw_settings = coord_data.get("raw_settings") if isinstance(coord_data, Mapping) else None
+        carousel = raw_settings.get("carousel_order") if isinstance(raw_settings, Mapping) else None
+        if not isinstance(carousel, list):
+            return None
+        return [
+            str(item["id"])
+            for item in carousel
+            if isinstance(item, Mapping) and str(item.get("id", "")).startswith(WEBHOOKS_PREFIX)
+        ]
 
-    async def async_sync_entities(
-        self,
-        entity_ids: list[str] | None = None,
-        *,
-        force: bool = True,
-    ) -> bool:
-        """Synchronise la liste des entités exposées vers la télécommande Sevenhugs.
+    def _plan(self, force: bool) -> tuple[list[tuple[Screen, list[dict[str, Any]], str, str]], bool]:
+        """Écrans à renvoyer (écran, boutons, empreinte, raison) et s'il reste des appareils à supprimer.
 
-        Résout les entités (paramètre explicite, options ou données d'entrée),
-        gère gracieusement les listes vides (0 boutons), sérialise les requêtes
-        concurrentes via un verrou asynchrone, absorbe les erreurs de veille
-        sans lever d'exception et notifie le coordinateur lors d'un succès.
+        Sans ``force``, un écran n'est renvoyé que si ses boutons ont changé depuis son dernier envoi
+        réussi ou si son appareil n'est plus sur la télécommande. Se fonde sur le carrousel lu par le
+        coordinateur : aucune requête quand rien n'a changé.
+        """
+        screens = get_screens(self.entry.options)
+        pushed = get_pushed_screens(self.entry.data)
+        on_remote = self._get_existing_webhook_device_ids()
+        to_push: list[tuple[Screen, list[dict[str, Any]], str, str]] = []
+        keep: set[str] = set()
+        for screen in screens:
+            triggers = self.async_build_triggers_from_entities(screen["entities"])
+            if not triggers:
+                continue
+            fingerprint = self._screen_fingerprint(triggers)
+            state = pushed.get(screen["id"])
+            if force:
+                reason = "envoi demandé"
+            elif state is None:
+                reason = "aucun envoi réussi enregistré"
+            elif on_remote is not None and state["device"] not in on_remote:
+                reason = "écran absent de la télécommande"
+            elif state["fingerprint"] != fingerprint:
+                reason = "boutons modifiés"
+            else:
+                keep.add(state["device"])
+                continue
+            to_push.append((screen, triggers, fingerprint, reason))
+        # Carrousel pas encore lu : la télécommande doit être interrogée
+        stray = on_remote is None or any(device not in keep for device in on_remote)
+        return to_push, stray
 
-        Avec ``force`` faux, les boutons ne sont pas renvoyés s'ils sont identiques à ceux de la dernière
-        synchronisation réussie et que l'écran Home Assistant est toujours sur la télécommande : chaque
-        envoi supprime cet écran et le recrée sous un nouvel identifiant.
+    async def async_sync_screens(self, *, force: bool = True) -> bool:
+        """Envoie les écrans Home Assistant vers la télécommande, puis ordonne et nomme le carrousel.
 
-        Retourne :
-            bool : True si la synchronisation a réussi ou si 0 déclencheur requis,
-                   False en cas d'erreur de communication, de veille ou d'authentification.
+        Chaque écran est un appareil Webhooks ; renvoyer ses boutons crée un nouvel appareil, puis
+        supprime l'ancien. Les appareils Webhooks qui ne correspondent à aucun écran sont supprimés,
+        comme un écran sans bouton. Les envois sont sérialisés ; les erreurs de veille ne lèvent pas
+        d'exception et laissent une nouvelle tentative au prochain réveil.
+
+        Retourne True si la télécommande est à jour, False si un envoi a échoué.
         """
         async with self._lock:
-            # 1. Résolution de la liste des entités cibles
-            if entity_ids is None:
-                options = self.entry.options
-                data = self.entry.data
-                if CONF_ENTITIES in options:
-                    entity_ids = options.get(CONF_ENTITIES, [])
-                elif CONF_ENTITIES in data:
-                    entity_ids = data.get(CONF_ENTITIES, [])
-                else:
-                    entity_ids = []
-
-            if isinstance(entity_ids, str):
-                entity_ids = [entity_ids]
-            elif not isinstance(entity_ids, (list, tuple, set)):
-                entity_ids = []
-
-            # 2. Construction des déclencheurs
-            triggers = self.async_build_triggers_from_entities(entity_ids)
-
-            existing_wh_ids = self._get_existing_webhook_device_ids()
-
-            # 3. Gestion gracieuse des déclencheurs vides (0 boutons)
-            if not triggers:
-                if existing_wh_ids:
-                    try:
-                        await self.client.async_delete_remote_items(existing_wh_ids)
-                        self._notify_coordinator_wake_up("lua_sync_clear")
-                    except Exception as del_err:
-                        _LOGGER.debug("Nettoyage des anciens webhooks ignoré : %s", del_err)
-                _LOGGER.info(
-                    "Aucun déclencheur à synchroniser pour %s : liste d'entités vide ou non valide",
-                    self._entry_title,
-                )
+            force = force or self._retry_forced
+            self._retry_forced = force
+            to_push, stray = self._plan(force)
+            layout = self._layout_fingerprint()
+            if not force and not to_push and not stray and layout == self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT):
+                _LOGGER.info("Écrans Home Assistant inchangés sur %s : rien à renvoyer", self._entry_title)
                 self._pending_resync = False
+                self._retry_forced = False
                 self._finalize_webhook_migration()
                 return True
 
-            fingerprint = self._sync_fingerprint(triggers)
-            last_fingerprint = self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT)
-            if force:
-                reason = "envoi demandé"
-            elif not existing_wh_ids:
-                reason = "écran Home Assistant absent de la télécommande"
-            elif last_fingerprint is None:
-                reason = "aucun envoi réussi enregistré"
-            elif last_fingerprint != fingerprint:
-                reason = "boutons, titre ou ordre modifiés"
-            else:
-                _LOGGER.info(
-                    "Boutons inchangés depuis la dernière synchronisation de %s : rien à renvoyer",
-                    self._entry_title,
-                )
-                self._pending_resync = False
-                return True
-
-            # Un envoi interrompu peut laisser la télécommande sans écran Home Assistant : l'empreinte
-            # n'est rétablie qu'une fois l'envoi réussi
-            self._store_sync_fingerprint(None)
-
-            # 4. Envoi effectif vers l'assistant Lua avec tolérance de veille et d'erreurs
-            _LOGGER.info(
-                "Envoi de %d déclencheurs vers l'assistant Lua Sevenhugs (%s) : %s",
-                len(triggers),
-                self._entry_title,
-                reason,
-            )
-
+            pushed = get_pushed_screens(self.entry.data)
             try:
-                if existing_wh_ids:
-                    try:
-                        await self.client.async_delete_remote_items(existing_wh_ids)
-                    except Exception as del_err:
-                        _LOGGER.debug("Remplacement préalable des anciens webhooks ignoré : %s", del_err)
-
-                success = await self.client.async_push_webhooks(triggers)
-                if success:
-                    await self._async_post_sync_update_carousel()
-                    self._store_sync_fingerprint(fingerprint)
+                on_remote = await self.client.async_list_webhook_screens()
+                present = set(on_remote)
+                for screen, triggers, fingerprint, reason in to_push:
                     _LOGGER.info(
-                        "Synchronisation Lua réussie de %d déclencheurs vers Sevenhugs (%s)",
+                        "Envoi de l'écran « %s » (%d boutons) vers %s : %s",
+                        screen["name"],
                         len(triggers),
                         self._entry_title,
+                        reason,
                     )
-                    self._pending_resync = False
-                    self._finalize_webhook_migration()
-                    self._notify_coordinator_wake_up("lua_sync")
-                    return True
+                    device = await self.client.async_create_webhook_screen(triggers)
+                    previous = pushed.get(screen["id"])
+                    pushed[screen["id"]] = {"device": device, "fingerprint": fingerprint}
+                    present.add(device)
+                    self._store_pushed_screens(pushed)
+                    if previous is not None and previous["device"] in present:
+                        present.discard(previous["device"])
+                        await self._async_delete_devices([previous["device"]])
 
-                _LOGGER.warning(
-                    "L'assistant Lua Sevenhugs (%s) a retourné un échec lors de la synchronisation",
-                    self._entry_title,
-                )
-                self._pending_resync = True
-                return False
+                # Écrans supprimés ou vidés, appareils disparus, et appareils Webhooks d'aucun écran
+                screen_ids = {
+                    screen["id"]
+                    for screen in get_screens(self.entry.options)
+                    if self.async_build_triggers_from_entities(screen["entities"])
+                }
+                pushed = {
+                    sid: state for sid, state in pushed.items() if sid in screen_ids and state["device"] in present
+                }
+                keep = {state["device"] for state in pushed.values()}
+                await self._async_delete_devices(sorted(device for device in present if device not in keep))
+                self._store_pushed_screens(pushed)
+
+                await self._async_apply_carousel({sid: state["device"] for sid, state in pushed.items()})
+                self._store_layout_fingerprint(layout)
 
             except SmartRemoteAuthError as err:
                 _LOGGER.warning(
-                    "Échec d'authentification lors de la synchronisation Lua vers Sevenhugs (%s) : %s",
-                    self._entry_title,
-                    err,
+                    "Échec d'authentification lors de l'envoi des écrans vers %s : %s", self._entry_title, err
                 )
                 self._pending_resync = True
                 return False
-
             except _NETWORK_ERRORS as err:
                 _LOGGER.warning(
-                    "Télécommande Sevenhugs inaccessible ou en veille lors de la synchronisation Lua (%s) : %s",
+                    "Télécommande %s inaccessible ou en veille lors de l'envoi des écrans : %s",
                     self._entry_title,
                     err,
                 )
                 self._pending_resync = True
                 return False
-
             except asyncio.CancelledError:
-                _LOGGER.debug("Synchronisation Lua annulée pour %s", self._entry_title)
+                _LOGGER.debug("Envoi des écrans annulé pour %s", self._entry_title)
                 raise
-
             except Exception as err:
                 _LOGGER.error(
-                    "Erreur inattendue lors de la synchronisation des entités vers Sevenhugs (%s) : %s",
+                    "Erreur inattendue lors de l'envoi des écrans vers %s : %s",
                     self._entry_title,
                     err,
                     exc_info=True,
@@ -374,53 +336,58 @@ class SmartRemoteLuaInjector:
                 self._pending_resync = True
                 return False
 
-    def _sync_fingerprint(self, triggers: list[dict[str, Any]]) -> str:
-        """Empreinte de ce qu'un envoi écrirait sur la télécommande : boutons, puis titre et place de l'écran."""
+            _LOGGER.info("Écrans Home Assistant à jour sur %s (%d écrans)", self._entry_title, len(pushed))
+            self._pending_resync = False
+            self._retry_forced = False
+            self._finalize_webhook_migration()
+            self._notify_coordinator_wake_up("lua_sync")
+            return True
+
+    async def _async_delete_devices(self, devices: list[str]) -> None:
+        """Supprime des appareils Webhooks ; un échec est sans gravité (retenté au prochain envoi)."""
+        if not devices:
+            return
+        try:
+            await self.client.async_delete_remote_items(devices)
+        except _NETWORK_ERRORS as err:
+            _LOGGER.debug("Suppression d'anciens écrans Webhooks ignorée : %s", err)
+
+    async def _async_apply_carousel(self, devices: Mapping[str, str]) -> None:
+        """Ordonne le carrousel et donne leur nom aux écrans Home Assistant."""
+        ordered, names = carousel_layout(self.entry.options, devices)
+        await self.client.async_update_carousel_order(list(ordered) if ordered else None, names=names)
+
+    @staticmethod
+    def _screen_fingerprint(triggers: list[dict[str, Any]]) -> str:
+        """Empreinte des boutons d'un écran (noms, URL et entités)."""
+        encoded = json.dumps(triggers, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    def _layout_fingerprint(self) -> str:
+        """Empreinte de ce qui est appliqué au carrousel après les envois : noms et ordre des écrans."""
         options = self.entry.options
         payload = {
-            "triggers": triggers,
-            "webhook_screen_name": options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME),
-            "pin_ha_first": options.get(CONF_PIN_HA_FIRST, DEFAULT_PIN_HA_FIRST),
+            "screens": [(s["id"], s["name"]) for s in get_screens(options)],
             "carousel_order": options.get(CONF_CAROUSEL_ORDER),
         }
         encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
-    def _store_sync_fingerprint(self, fingerprint: str | None) -> None:
-        """Enregistre (ou efface) l'empreinte du dernier envoi réussi, sans recharger l'intégration."""
-        if self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT) == fingerprint:
+    def _store_pushed_screens(self, pushed: Mapping[str, PushedScreen]) -> None:
+        """Enregistre les appareils Webhooks des écrans, sans recharger l'intégration."""
+        if get_pushed_screens(self.entry.data) == dict(pushed) and CONF_PUSHED_SCREENS in self.entry.data:
             return
-        data = dict(self.entry.data)
-        if fingerprint is None:
-            data.pop(CONF_LAST_SYNC_FINGERPRINT, None)
-        else:
-            data[CONF_LAST_SYNC_FINGERPRINT] = fingerprint
-        try:
-            async_update_entry_without_reload(self.hass, self.entry, data=data)
-        except Exception as err:
-            _LOGGER.debug("Enregistrement de l'empreinte de synchronisation ignoré : %s", err)
+        self._update_data({CONF_PUSHED_SCREENS: {sid: dict(state) for sid, state in pushed.items()}})
 
-    async def _async_post_sync_update_carousel(self) -> None:
-        """Renomme et ordonne l'écran Webhooks Home Assistant dans le carrousel après synchronisation."""
-        try:
-            options = dict(self.entry.options)
-            wh_name = options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME)
-            if not isinstance(wh_name, str) or not wh_name.strip():
-                wh_name = DEFAULT_WEBHOOK_SCREEN_NAME
-            pin_first = options.get(CONF_PIN_HA_FIRST, DEFAULT_PIN_HA_FIRST)
-            if not isinstance(pin_first, bool):
-                pin_first = DEFAULT_PIN_HA_FIRST
-            ordered_items = options.get(CONF_CAROUSEL_ORDER)
-            if not isinstance(ordered_items, list):
-                ordered_items = None
+    def _store_layout_fingerprint(self, fingerprint: str) -> None:
+        if self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT) != fingerprint:
+            self._update_data({CONF_LAST_SYNC_FINGERPRINT: fingerprint})
 
-            await self.client.async_update_carousel_order(
-                ordered_items,
-                webhook_screen_name=wh_name,
-                pin_ha_first=pin_first,
-            )
+    def _update_data(self, changes: Mapping[str, Any]) -> None:
+        try:
+            async_update_entry_without_reload(self.hass, self.entry, data={**self.entry.data, **changes})
         except Exception as err:
-            _LOGGER.warning("Mise à jour du carrousel après synchronisation impossible : %s", err)
+            _LOGGER.debug("Mise à jour des données de l'entrée ignorée : %s", err)
 
     def _finalize_webhook_migration(self) -> None:
         """Après une synchronisation réussie : clôt la migration du webhook et efface la demande de resynchro.
