@@ -61,33 +61,15 @@
         "title": "Smart Remote configuration",
         "description": "What do you want to change?",
         "menu_options": {
-          "ha_screens": "🏠 Home Assistant screens",
-          "carousel": "↕️ Screen order",
-          "screen": "✏️ Rename or hide a screen",
+          "screens": "📋 Screens",
           "advanced": "⚙️ Advanced settings"
         }
       },
-      "ha_screens": {
-        "title": "Home Assistant screens",
-        "description": "Each screen groups buttons that control your entities. The number in brackets is the number of buttons.",
+      "screens": {
+        "title": "Screens",
+        "description": "The screens of the remote, in carousel order. Drag ⠿ to reorder them, click ✏️ to change a screen and 🗑 to delete it, or **Add** a Home Assistant screen. Nothing changes on the remote until you submit.\n\nHome Assistant screens show the entities of their buttons; the other lines are devices of the remote, which can only be renamed or hidden (wake the remote first). Deleting a device removes it from the remote for good.",
         "data": {
-          "screen": "Screen"
-        }
-      },
-      "ha_screen_edit": {
-        "title": "Home Assistant screen",
-        "description": "The order of the entities gives the order of the buttons. Only this screen is sent to the remote: wake it (pick it up) to see it right away.",
-        "data": {
-          "name": "Screen name",
-          "entities": "Buttons (entities)",
-          "delete": "Delete this screen"
-        }
-      },
-      "carousel": {
-        "title": "Screen order",
-        "description": "Reorder the screens to change their order on the remote. Click ✕ next to a 📟 device to permanently delete it from the remote. 🏠 screens are deleted from **Home Assistant screens**.",
-        "data": {
-          "order": "Carousel screens"
+          "screens": "Screens"
         }
       },
       "advanced": {
@@ -97,30 +79,13 @@
           "polling_interval": "Polling interval (seconds)",
           "timeout": "Request timeout (seconds)"
         }
-      },
-      "screen": {
-        "title": "Rename or hide a screen",
-        "description": "Choose the remote screen to change. Home Assistant screens are renamed in **Home Assistant screens**.",
-        "data": {
-          "screen": "Screen"
-        }
-      },
-      "screen_edit": {
-        "title": "Screen « {screen_name} »",
-        "description": "Make sure the remote is awake (pick it up) before submitting. Renaming a screen also renames its device on the remote.",
-        "data": {
-          "name": "Screen name",
-          "hidden": "Hide this screen from the carousel"
-        }
       }
     },
     "error": {
       "cannot_connect": "The remote did not respond. Pick it up to wake it, then try again.",
-      "screen_name_required": "Enter a name for the screen.",
-      "screen_name_exists": "Another Home Assistant screen already has this name."
-    },
-    "abort": {
-      "no_screens": "No screen to rename: the remote hasn't been read yet, or it only has Home Assistant screens. Wake it, then try again."
+      "screen_name_required": "Every screen needs a name.",
+      "screen_name_exists": "Two Home Assistant screens have the same name.",
+      "device_entities": "Entities can only be added to Home Assistant screens, not to a device of the remote."
     }
   },
   "entity": {
@@ -189,9 +154,18 @@
     }
   },
   "selector": {
-    "ha_screen": {
-      "options": {
-        "new": "➕ Add a screen"
+    "screens": {
+      "fields": {
+        "name": {
+          "name": "Name"
+        },
+        "entities": {
+          "name": "Buttons (entities)",
+          "description": "Home Assistant screens only. The order of the entities gives the order of the buttons."
+        },
+        "hidden": {
+          "name": "Hide from the carousel"
+        }
       }
     }
   }

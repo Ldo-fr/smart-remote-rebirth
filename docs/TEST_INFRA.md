@@ -29,7 +29,7 @@ gestionnaire de flux, registres d'appareils et d'entités, pile HTTP, registre d
 | `test_config_flow_errors.py` | Chaque erreur d'appairage traduite en message (occupée, délai dépassé, injoignable, erreur inattendue), anciens formats de réglages, éditeur d'écran quand la télécommande répond mal ou pas |
 | `test_init.py` | Appareil et entités créés, rechargement, nouvelle tentative de setup quand la télécommande est injoignable, `runtime_data`, nettoyage complet après un échec d'installation |
 | `test_coordinator_and_entities.py` | Télécommande endormie (trois sondages manqués avant la déconnexion, un seul message dans le journal), reconnexion, synchronisation des boutons relancée au réveil, boutons de diagnostic (Ping désactivé par défaut), réauthentification d'une télécommande réinitialisée |
-| `test_options_flow.py` | Menu à quatre entrées, écran par défaut, liste des écrans Home Assistant, ajout, modification, nom obligatoire et unique, suppression, ordre des écrans (`🏠` et `📟`) sans renvoi des boutons, suppression d'appareils (option ponctuelle), ordre de secours sans cache, paramètres avancés qui renvoient les écrans, bornes de l'intervalle |
+| `test_options_flow.py` | Menu à deux entrées, écran par défaut, liste unique des écrans dans l'ordre du carrousel, réorganisation sans renvoi des boutons, modification d'un écran Home Assistant (nom, boutons, masquage), ajout à l'endroit déposé, suppression d'écrans et d'appareils (option ponctuelle), renommage et masquage d'un appareil, télécommande endormie, lignes refusées (nom vide ou en double, entités sur un appareil), liste de secours sans cache, paramètres avancés qui renvoient les écrans, bornes de l'intervalle |
 | `test_webhook.py` | Boucle complète (options → boutons poussés sur la télécommande → appui → service), refus par défaut, entités exposées, domaines et actions autorisés, variantes de payload, erreurs 400 / 403 / 405, identifiant secret, réveil du coordinateur |
 | `test_webhook_migration.py` | Ancienne URL de webhook servie jusqu'au remplacement des boutons, avec les mêmes contrôles |
 | `test_services.py` | Services disponibles sans télécommande, carrousel, services de grilles retirés, validation des paramètres, erreurs traduites, `entry_id` requis avec plusieurs télécommandes |
@@ -50,7 +50,7 @@ services et la pile HTTP plutôt que d'appeler les fonctions de l'intégration d
   `test_adversarial_timeouts.py`, `test_client_error_paths.py` (réponses invalides, refus et erreurs
   réseau rejoués par une session HTTP scriptée) ;
 - logique de l'intégration : `test_coordinator.py`, `test_entities.py`, `test_lua_injector.py`,
-  `test_carousel.py` (fusion du carrousel, renommage et masquage d'un écran dans les options), `test_one_shot_options_and_services.py`, `test_lifecycle_m3.py` ;
+  `test_carousel.py` (fusion du carrousel), `test_one_shot_options_and_services.py`, `test_lifecycle_m3.py` ;
 - cas limites (fuzzing, concurrence) : les fichiers `test_adversarial_*`.
 
 Beaucoup de ces tests viennent de l'ancienne suite `unittest`. Ce sont des classes pytest qui

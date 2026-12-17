@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric import ed25519
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
-from homeassistant.data_entry_flow import FlowResult, FlowResultType
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -17,7 +14,6 @@ from custom_components.smart_remote_rebirth import (
     DOMAIN,
 )
 from custom_components.smart_remote_rebirth.carousel import merge_carousel_order
-from custom_components.smart_remote_rebirth.client import SmartRemoteConnectionError
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
     CONF_CLIENT_PRIVATE_KEY,
@@ -155,104 +151,3 @@ class TestJalonV06EndToEndIntegration(UnittestAssertions):
         self.assertEqual(first_screen["name"], "Home Assistant")
 
         await unload_via_ha(self.hass, self.entry)
-
-
-# ============================================================================
-# Renommer ou masquer un écran (⚙️ Configurer)
-# ============================================================================
-
-BOSE = "sevenhugs.control.infrared:SOLO5_M3708_fff1980f"
-
-
-async def _open_screen_editor(hass: HomeAssistant, entry: ConfigEntry, screen_id: str) -> FlowResult:
-    """Ouvre ⚙️ Configurer, choisit « Renommer ou masquer un écran » puis l'écran donné."""
-    menu = await hass.config_entries.options.async_init(entry.entry_id)
-    assert menu["type"] is FlowResultType.MENU
-    assert menu["menu_options"] == ["ha_screens", "carousel", "screen", "advanced"]
-    choose = await hass.config_entries.options.async_configure(menu["flow_id"], {"next_step_id": "screen"})
-    assert choose["type"] is FlowResultType.FORM
-    assert choose["step_id"] == "screen"
-    return await hass.config_entries.options.async_configure(choose["flow_id"], {"screen": screen_id})
-
-
-async def test_screen_list_leaves_out_the_home_assistant_screen(
-    hass: HomeAssistant, loaded_entry: ConfigEntry
-) -> None:
-    """Le titre de l'écran Home Assistant se règle dans le carrousel : il n'est pas proposé ici."""
-    menu = await hass.config_entries.options.async_init(loaded_entry.entry_id)
-    choose = await hass.config_entries.options.async_configure(menu["flow_id"], {"next_step_id": "screen"})
-
-    options = choose["data_schema"].schema["screen"].config["options"]
-    values = [option["value"] for option in options]
-    assert BOSE in values
-    assert not any(value.startswith("sevenhugs.control.webhooks:") for value in values)
-    await hass.config_entries.options.async_configure(choose["flow_id"], {"screen": BOSE})
-
-
-async def test_rename_and_hide_a_screen(
-    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
-) -> None:
-    """Le nom et la visibilité sont écrits sur la télécommande ; les options restent inchangées."""
-    options_before = dict(loaded_entry.options)
-    form = await _open_screen_editor(hass, loaded_entry, BOSE)
-    assert form["step_id"] == "screen_edit"
-    assert form["description_placeholders"] == {"screen_name": "Bose SOLO5"}
-
-    result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {"name": "Barre de son", "hidden": True}
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert dict(loaded_entry.options) == options_before
-    bose = next(item for item in remote.carousel_order if item["id"] == BOSE)
-    assert bose["name"] == "Barre de son"
-    assert bose["hidden"] is True
-
-
-async def test_unchanged_screen_sends_nothing(
-    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Valider sans rien changer ne contacte pas la télécommande (qui peut dormir)."""
-    form = await _open_screen_editor(hass, loaded_entry, BOSE)
-    calls: list[Any] = []
-
-    async def record(*args: Any, **kwargs: Any) -> None:
-        calls.append(args)
-
-    monkeypatch.setattr(loaded_entry.runtime_data.client, "async_update_carousel_order", record)
-    result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {"name": "  ", "hidden": False}
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert calls == []
-
-
-async def test_sleeping_remote_shows_an_error_and_keeps_the_form(
-    hass: HomeAssistant, loaded_entry: ConfigEntry, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Télécommande endormie : message d'erreur, le formulaire reste ouvert pour réessayer."""
-    form = await _open_screen_editor(hass, loaded_entry, BOSE)
-
-    async def asleep(*args: Any, **kwargs: Any) -> None:
-        raise SmartRemoteConnectionError("asleep")
-
-    monkeypatch.setattr(loaded_entry.runtime_data.client, "async_update_carousel_order", asleep)
-    result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {"name": "Barre de son", "hidden": False}
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "screen_edit"
-    assert result["errors"] == {"base": "cannot_connect"}
-    await hass.config_entries.options.async_configure(form["flow_id"], {"name": "Bose SOLO5", "hidden": False})
-
-
-async def test_no_screen_to_rename_aborts(hass: HomeAssistant, loaded_entry: ConfigEntry) -> None:
-    """Carrousel encore inconnu (télécommande jamais lue) : le flux s'arrête avec une explication."""
-    loaded_entry.runtime_data.coordinator.data = {}
-    menu = await hass.config_entries.options.async_init(loaded_entry.entry_id)
-    result = await hass.config_entries.options.async_configure(menu["flow_id"], {"next_step_id": "screen"})
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_screens"

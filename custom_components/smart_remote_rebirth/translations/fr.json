@@ -61,33 +61,15 @@
         "title": "Configuration de la Smart Remote",
         "description": "Que voulez-vous modifier ?",
         "menu_options": {
-          "ha_screens": "🏠 Écrans Home Assistant",
-          "carousel": "↕️ Ordre des écrans",
-          "screen": "✏️ Renommer ou masquer un écran",
+          "screens": "📋 Écrans",
           "advanced": "⚙️ Paramètres avancés"
         }
       },
-      "ha_screens": {
-        "title": "Écrans Home Assistant",
-        "description": "Chaque écran regroupe des boutons qui pilotent vos entités. Le nombre entre parenthèses est le nombre de boutons.",
+      "screens": {
+        "title": "Écrans",
+        "description": "Les écrans de la télécommande, dans l'ordre du carrousel. Faites glisser ⠿ pour les réorganiser, cliquez sur ✏️ pour modifier un écran et sur 🗑 pour le supprimer, ou **Ajoutez** un écran Home Assistant. Rien ne change sur la télécommande avant de valider.\n\nLes écrans Home Assistant affichent les entités de leurs boutons ; les autres lignes sont des appareils de la télécommande, qu'on peut seulement renommer ou masquer (réveillez-la d'abord). Supprimer un appareil le retire définitivement de la télécommande.",
         "data": {
-          "screen": "Écran"
-        }
-      },
-      "ha_screen_edit": {
-        "title": "Écran Home Assistant",
-        "description": "L'ordre des entités donne l'ordre des boutons. Seul cet écran est renvoyé à la télécommande : réveillez-la (prenez-la en main) pour qu'il apparaisse tout de suite.",
-        "data": {
-          "name": "Nom de l'écran",
-          "entities": "Boutons (entités)",
-          "delete": "Supprimer cet écran"
-        }
-      },
-      "carousel": {
-        "title": "Ordre des écrans",
-        "description": "Réorganisez les écrans pour changer leur ordre sur la télécommande. Cliquez sur ✕ à côté d'un appareil 📟 pour le supprimer définitivement de la télécommande. Les écrans 🏠 se suppriment depuis **Écrans Home Assistant**.",
-        "data": {
-          "order": "Écrans du carrousel"
+          "screens": "Écrans"
         }
       },
       "advanced": {
@@ -97,30 +79,13 @@
           "polling_interval": "Intervalle de rafraîchissement (secondes)",
           "timeout": "Délai d'attente des requêtes (secondes)"
         }
-      },
-      "screen": {
-        "title": "Renommer ou masquer un écran",
-        "description": "Choisissez l'écran de la télécommande à modifier. Les écrans Home Assistant se renomment dans **Écrans Home Assistant**.",
-        "data": {
-          "screen": "Écran"
-        }
-      },
-      "screen_edit": {
-        "title": "Écran « {screen_name} »",
-        "description": "Assurez-vous que la télécommande est réveillée (prenez-la en main) avant de valider. Renommer un écran renomme aussi son appareil sur la télécommande.",
-        "data": {
-          "name": "Nom de l'écran",
-          "hidden": "Masquer cet écran du carrousel"
-        }
       }
     },
     "error": {
       "cannot_connect": "La télécommande n'a pas répondu. Prenez-la en main pour la réveiller, puis réessayez.",
-      "screen_name_required": "Donnez un nom à l'écran.",
-      "screen_name_exists": "Un autre écran Home Assistant porte déjà ce nom."
-    },
-    "abort": {
-      "no_screens": "Aucun écran à renommer : la télécommande n'a pas encore été lue, ou elle n'a que des écrans Home Assistant. Réveillez-la puis réessayez."
+      "screen_name_required": "Chaque écran doit avoir un nom.",
+      "screen_name_exists": "Deux écrans Home Assistant portent le même nom.",
+      "device_entities": "Les entités ne s'ajoutent qu'aux écrans Home Assistant, pas à un appareil de la télécommande."
     }
   },
   "entity": {
@@ -189,9 +154,18 @@
     }
   },
   "selector": {
-    "ha_screen": {
-      "options": {
-        "new": "➕ Ajouter un écran"
+    "screens": {
+      "fields": {
+        "name": {
+          "name": "Nom"
+        },
+        "entities": {
+          "name": "Boutons (entités)",
+          "description": "Écrans Home Assistant seulement. L'ordre des entités donne l'ordre des boutons."
+        },
+        "hidden": {
+          "name": "Masquer du carrousel"
+        }
       }
     }
   }

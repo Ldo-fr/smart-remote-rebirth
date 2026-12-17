@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import logging
 import re
-from typing import Any
+from typing import Any, override
 
 import aiohttp
 from homeassistant import config_entries
@@ -78,15 +78,28 @@ from .screens import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# Champs des options : écran choisi, son nom, sa visibilité, ses boutons, sa suppression ; ordre du carrousel
-CONF_SCREEN = "screen"
+# Liste des écrans des options : une ligne par écran, avec sa clé cachée, son nom, ses boutons, sa visibilité
+CONF_SCREENS_LIST = "screens"
+CONF_ROW_KEY = "key"
 CONF_SCREEN_NAME = "name"
 CONF_SCREEN_HIDDEN = "hidden"
 CONF_SCREEN_ENTITIES = "entities"
-CONF_SCREEN_DELETE = "delete"
-CONF_ORDER = "order"
-# Choix « Ajouter un écran » de la liste des écrans Home Assistant
-NEW_SCREEN = "new"
+
+
+class _ScreensSelector(selector.ObjectSelector):
+    """Liste d'objets de Home Assistant (glisser-déposer, crayon, corbeille, Ajouter) pour les écrans.
+
+    Le sélecteur d'objets refuse les clés absentes de ses champs ; chaque ligne garde pourtant sa clé
+    cachée ``key`` pour retrouver son écran. Les lignes sont donc seulement vérifiées ici, puis une à une
+    par le formulaire.
+    """
+
+    @override
+    def __call__(self, data: Any) -> Any:
+        if not isinstance(data, list) or not all(isinstance(row, Mapping) for row in data):
+            raise vol.Invalid("Value should be a list of dicts")
+        return data
+
 
 
 def _decode_prop(val: Any) -> str:
@@ -378,7 +391,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data={**entry_data, CONF_WEBHOOK_ID: None},
                     options={
                         CONF_SCREENS: [
-                            {"id": new_screen_id(), "name": DEFAULT_WEBHOOK_SCREEN_NAME, "entities": []}
+                            {"id": new_screen_id(), "name": DEFAULT_WEBHOOK_SCREEN_NAME, "entities": [], "hidden": False}
                         ],
                         CONF_POLLING_INTERVAL: DEFAULT_POLLING_INTERVAL,
                         CONF_AUTO_SYNC_WEBHOOKS: DEFAULT_AUTO_SYNC_WEBHOOKS,
@@ -532,9 +545,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
     def __init__(self) -> None:
         """Initialise le gestionnaire d'options ; Home Assistant fournit ``config_entry`` après l'initialisation."""
         super().__init__()
-        self._initial_order: list[str] | None = None
-        self._selected_screen: str = ""
-        self._editing_screen: str | None = None
+        self._initial_rows: list[dict[str, Any]] | None = None
 
     def _get_runtime_client_and_carousel(self) -> tuple[AsyncSmartRemoteClient | None, list[dict[str, Any]]]:
         """Récupère le client actif et la liste carousel_order en cache du coordinateur."""
@@ -556,40 +567,6 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         except (config_entries.UnknownEntry, ValueError):
             return None
 
-    def _get_remote_carousel_options(self, exclude_webhooks: bool = False) -> list[selector.SelectOptionDict]:
-        """Extrait la liste des appareils/groupes présents dans le carrousel de la télécommande."""
-        entry = self._entry
-        runtime_data = get_runtime_data(self.hass, entry.entry_id) if entry is not None else None
-        if runtime_data is None:
-            return []
-
-        coord_data = runtime_data.coordinator.data
-        if not isinstance(coord_data, Mapping):
-            return []
-
-        raw_settings = coord_data.get("raw_settings", {})
-        if not isinstance(raw_settings, Mapping):
-            return []
-
-        carousel = raw_settings.get("carousel_order", [])
-        if not isinstance(carousel, list):
-            return []
-
-        select_options: list[selector.SelectOptionDict] = []
-        for item in carousel:
-            if not isinstance(item, Mapping) or not item.get("id"):
-                continue
-            item_id = str(item["id"])
-            if exclude_webhooks and item_id.startswith("sevenhugs.control.webhooks:"):
-                continue
-            name = str(item.get("name") or item_id)
-            category = str(item.get("category") or "device")
-            select_options.append({
-                "value": item_id,
-                "label": f"📟 {name} ({category})",
-            })
-        return select_options
-
     def _options(self) -> dict[str, Any]:
         entry = self._entry
         return dict(entry.options) if entry is not None else {}
@@ -600,145 +577,155 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Menu d'accueil des options."""
-        return self.async_show_menu(step_id="init", menu_options=["ha_screens", "carousel", "screen", "advanced"])
+        return self.async_show_menu(step_id="init", menu_options=["screens", "advanced"])
 
-    async def async_step_ha_screens(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Liste des écrans Home Assistant, et ajout d'un écran."""
-        if user_input is not None:
-            choice = str(user_input[CONF_SCREEN])
-            self._editing_screen = None if choice == NEW_SCREEN else choice
-            return await self.async_step_ha_screen_edit()
+    def _current_rows(self) -> list[dict[str, Any]]:
+        """Écrans de la télécommande dans l'ordre du carrousel : écrans Home Assistant et autres appareils.
 
-        choices = [
-            selector.SelectOptionDict(value=screen["id"], label=f"🏠 {screen['name']} ({len(screen['entities'])})")
-            for screen in get_screens(self._options())
-        ]
-        # Libellé traduit par translation_key ; celui-ci ne sert que si la traduction manque
-        add_label = "➕ Ajouter un écran" if self.hass.config.language.startswith("fr") else "➕ Add a screen"
-        choices.append(selector.SelectOptionDict(value=NEW_SCREEN, label=add_label))
-        return self.async_show_form(
-            step_id="ha_screens",
-            data_schema=vol.Schema({
-                vol.Required(CONF_SCREEN): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=choices,
-                        mode=selector.SelectSelectorMode.LIST,
-                        translation_key="ha_screen",
-                    )
-                ),
-            }),
-        )
-
-    async def async_step_ha_screen_edit(
-        self, user_input: dict[str, Any] | None = None
-    ) -> config_entries.ConfigFlowResult:
-        """Nom et boutons d'un écran Home Assistant, ou suppression de l'écran."""
+        Chaque ligne garde sa clé (``home_assistant:<id>`` ou l'identifiant de l'appareil) dans ``key``,
+        un champ que le formulaire n'affiche pas mais conserve.
+        """
         options = self._options()
-        screens = get_screens(options)
-        current = next((s for s in screens if s["id"] == self._editing_screen), None)
-        raw_order = options.get(CONF_CAROUSEL_ORDER)
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            name = str(user_input.get(CONF_SCREEN_NAME) or "").strip()
-            entities = [str(e) for e in user_input.get(CONF_SCREEN_ENTITIES) or [] if isinstance(e, str)]
-            if current is not None and user_input.get(CONF_SCREEN_DELETE):
-                options[CONF_SCREENS] = [s for s in screens if s["id"] != current["id"]]
-                if isinstance(raw_order, list):
-                    options[CONF_CAROUSEL_ORDER] = [x for x in raw_order if x != screen_token(current["id"])]
-                return self._save(options)
-            if not name:
-                errors[CONF_SCREEN_NAME] = "screen_name_required"
-            elif any(
-                s["name"].lower() == name.lower() and (current is None or s["id"] != current["id"]) for s in screens
-            ):
-                errors[CONF_SCREEN_NAME] = "screen_name_exists"
-            elif current is None:
-                screen: Screen = {"id": new_screen_id(), "name": name, "entities": entities}
-                options[CONF_SCREENS] = [*screens, screen]
-                if isinstance(raw_order, list):
-                    options[CONF_CAROUSEL_ORDER] = [*raw_order, screen_token(screen["id"])]
-                return self._save(options)
-            else:
-                options[CONF_SCREENS] = [
-                    {"id": s["id"], "name": name, "entities": entities} if s["id"] == current["id"] else s
-                    for s in screens
-                ]
-                return self._save(options)
-
-        if user_input is not None:
-            default_name, default_entities = user_input.get(CONF_SCREEN_NAME, ""), user_input.get(CONF_SCREEN_ENTITIES, [])
-        elif current is not None:
-            default_name, default_entities = current["name"], current["entities"]
-        else:
-            default_name, default_entities = "", []
-        fields: dict[Any, Any] = {
-            vol.Required(CONF_SCREEN_NAME, default=default_name): str,
-            vol.Optional(CONF_SCREEN_ENTITIES, default=default_entities): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain=list(DEFAULT_EXPOSED_DOMAINS), multiple=True, reorder=True)
-            ),
-        }
-        if current is not None:
-            fields[vol.Optional(CONF_SCREEN_DELETE, default=False)] = bool
-        return self.async_show_form(step_id="ha_screen_edit", data_schema=vol.Schema(fields), errors=errors)
-
-    async def async_step_carousel(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Ordre des écrans du carrousel, et suppression d'appareils de la télécommande."""
-        options = self._options()
-        screens = get_screens(options)
-        ha_tokens = [screen_token(s["id"]) for s in screens]
-
-        if user_input is not None:
-            submitted = [str(x) for x in user_input.get(CONF_ORDER) or [] if x]
-            initial = self._initial_order or []
-            removed = [x for x in initial if not x.startswith(HA_SCREEN_TOKEN) and x not in submitted]
-            # Un écran Home Assistant se supprime depuis sa propre page : retiré de la liste, il reste à la fin
-            order = [x for x in submitted if not x.startswith(HA_SCREEN_TOKEN) or x in ha_tokens]
-            order += [x for x in ha_tokens if x not in order]
-            options[CONF_CAROUSEL_ORDER] = order
-            if removed:
-                previous = [x for x in options.get(CONF_DELETE_DEVICES) or [] if isinstance(x, str)]
-                options[CONF_DELETE_DEVICES] = list(dict.fromkeys(previous + removed))
-            return self._save(options)
-
+        screens = {screen_token(s["id"]): s for s in get_screens(options)}
         entry = self._entry
         pushed = get_pushed_screens(entry.data) if entry is not None else {}
         by_device = {state["device"]: screen_token(sid) for sid, state in pushed.items()}
-        labels = {screen_token(s["id"]): f"🏠 {s['name']}" for s in screens}
         _client, carousel = self._get_runtime_client_and_carousel()
-        current: list[str] = []
+
+        keys: list[str] = []
+        devices: dict[str, dict[str, Any]] = {}
         for item in carousel:
             if not isinstance(item, Mapping) or not item.get("id"):
                 continue
             item_id = str(item["id"])
             if item_id.startswith(WEBHOOKS_PREFIX):
                 token = by_device.get(item_id)
-                if token in labels:
-                    current.append(token)
+                if token in screens and token not in keys:
+                    keys.append(token)
                 continue
-            current.append(item_id)
-            labels[item_id] = f"📟 {item.get('name') or item_id}"
+            keys.append(item_id)
+            devices[item_id] = {"name": str(item.get("name") or item_id), "hidden": bool(item.get("hidden", False))}
         if not carousel:
+            # Télécommande endormie ou pas encore lue : l'ordre enregistré, sans les noms des appareils
             raw_order = options.get(CONF_CAROUSEL_ORDER)
             for token in raw_order if isinstance(raw_order, list) else []:
-                if isinstance(token, str) and token not in current and (token in labels or "." in token):
-                    current.append(token)
-                    labels.setdefault(token, f"📟 {token}")
-        current += [x for x in ha_tokens if x not in current]
-        self._initial_order = list(current)
+                if not isinstance(token, str) or token in keys or token.startswith(WEBHOOKS_PREFIX):
+                    continue
+                if token in screens:
+                    keys.append(token)
+                elif not token.startswith(HA_SCREEN_TOKEN) and "." in token:
+                    keys.append(token)
+                    devices[token] = {"name": token, "hidden": False}
+        keys += [token for token in screens if token not in keys]
 
+        rows: list[dict[str, Any]] = []
+        for key in keys:
+            if key in screens:
+                screen = screens[key]
+                rows.append({
+                    CONF_ROW_KEY: key,
+                    CONF_SCREEN_NAME: screen["name"],
+                    CONF_SCREEN_ENTITIES: list(screen["entities"]),
+                    CONF_SCREEN_HIDDEN: screen["hidden"],
+                })
+            else:
+                rows.append({
+                    CONF_ROW_KEY: key,
+                    CONF_SCREEN_NAME: devices[key]["name"],
+                    CONF_SCREEN_ENTITIES: [],
+                    CONF_SCREEN_HIDDEN: devices[key]["hidden"],
+                })
+        return rows
+
+    def _screens_form(
+        self, rows: list[dict[str, Any]], errors: dict[str, str] | None = None
+    ) -> config_entries.ConfigFlowResult:
         return self.async_show_form(
-            step_id="carousel",
+            step_id="screens",
             data_schema=vol.Schema({
-                vol.Optional(CONF_ORDER, default=current): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[selector.SelectOptionDict(value=x, label=labels[x]) for x in current],
-                        multiple=True,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+                vol.Optional(CONF_SCREENS_LIST, default=rows): _ScreensSelector({
+                    "fields": {
+                        CONF_SCREEN_NAME: {"required": True, "selector": selector.TextSelector()},
+                        CONF_SCREEN_ENTITIES: {
+                            "selector": selector.EntitySelector(
+                                selector.EntitySelectorConfig(
+                                    domain=list(DEFAULT_EXPOSED_DOMAINS), multiple=True, reorder=True
+                                )
+                            ),
+                        },
+                        CONF_SCREEN_HIDDEN: {"selector": selector.BooleanSelector(), "default": False},
+                    },
+                    "multiple": True,
+                    "label_field": CONF_SCREEN_NAME,
+                    "description_field": CONF_SCREEN_ENTITIES,
+                    "translation_key": "screens",
+                }),
             }),
+            errors=errors or {},
         )
+
+    async def async_step_screens(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Liste unique des écrans, dans l'ordre de la télécommande : ordre, noms, boutons, ajout et suppression."""
+        if user_input is None:
+            rows = self._current_rows()
+            self._initial_rows = rows
+            return self._screens_form(rows)
+
+        initial = {row[CONF_ROW_KEY]: row for row in self._initial_rows or self._current_rows()}
+        options = self._options()
+        screens = {screen_token(s["id"]): s for s in get_screens(options)}
+        submitted = [row for row in user_input.get(CONF_SCREENS_LIST) or [] if isinstance(row, Mapping)]
+
+        new_screens: list[Screen] = []
+        order: list[str] = []
+        device_changes: list[str | dict[str, Any]] = []
+        names_seen: set[str] = set()
+        errors: dict[str, str] = {}
+        for row in submitted:
+            key = row.get(CONF_ROW_KEY)
+            name = str(row.get(CONF_SCREEN_NAME) or "").strip()
+            entities = [str(e) for e in row.get(CONF_SCREEN_ENTITIES) or [] if isinstance(e, str)]
+            hidden = row.get(CONF_SCREEN_HIDDEN) is True
+            if not name:
+                errors["base"] = "screen_name_required"
+                continue
+            if isinstance(key, str) and key in initial and key not in screens:
+                # Appareil de la télécommande : seuls son nom et sa visibilité se changent
+                if entities:
+                    errors["base"] = "device_entities"
+                    continue
+                order.append(key)
+                before = initial[key]
+                if (name, hidden) != (before[CONF_SCREEN_NAME], before[CONF_SCREEN_HIDDEN]):
+                    device_changes.append({"id": key, "name": name, "hidden": hidden})
+                continue
+            if name.lower() in names_seen:
+                errors["base"] = "screen_name_exists"
+                continue
+            names_seen.add(name.lower())
+            screen_id = key[len(HA_SCREEN_TOKEN):] if isinstance(key, str) and key in screens else new_screen_id()
+            new_screens.append({"id": screen_id, "name": name, "entities": entities, "hidden": hidden})
+            order.append(screen_token(screen_id))
+
+        if not errors and device_changes:
+            client, _carousel = self._get_runtime_client_and_carousel()
+            try:
+                if client is None:
+                    raise SmartRemoteConnectionError("Télécommande non chargée")
+                await client.async_update_carousel_order(device_changes)
+            except Exception as err:
+                _LOGGER.warning("Écrans de la télécommande non modifiés : %s", err)
+                errors["base"] = ERROR_CANNOT_CONNECT
+        if errors:
+            return self._screens_form([dict(row) for row in submitted], errors)
+
+        removed = [key for key in initial if key not in screens and key not in order]
+        options[CONF_SCREENS] = new_screens
+        options[CONF_CAROUSEL_ORDER] = order
+        if removed:
+            previous = [x for x in options.get(CONF_DELETE_DEVICES) or [] if isinstance(x, str)]
+            options[CONF_DELETE_DEVICES] = list(dict.fromkeys(previous + removed))
+        return self._save(options)
 
     async def async_step_advanced(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Réglages de communication ; enregistrer renvoie aussi tous les écrans Home Assistant."""
@@ -762,66 +749,4 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
                 ),
                 vol.Optional(CONF_TIMEOUT, default=default_timeout): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
             }),
-        )
-
-    async def async_step_screen(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Choix de l'écran à renommer ou masquer (l'écran Home Assistant se règle dans le carrousel)."""
-        screens = self._get_remote_carousel_options(exclude_webhooks=True)
-        if not screens:
-            return self.async_abort(reason="no_screens")
-
-        if user_input is not None:
-            self._selected_screen = str(user_input[CONF_SCREEN])
-            return await self.async_step_screen_edit()
-
-        return self.async_show_form(
-            step_id="screen",
-            data_schema=vol.Schema({
-                vol.Required(CONF_SCREEN): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=screens, mode=selector.SelectSelectorMode.DROPDOWN)
-                ),
-            }),
-        )
-
-    async def async_step_screen_edit(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Nom et visibilité de l'écran choisi dans le carrousel de la télécommande."""
-        screen_id = self._selected_screen
-        client, carousel = self._get_runtime_client_and_carousel()
-        current = next(
-            (item for item in carousel if isinstance(item, Mapping) and str(item.get("id")) == screen_id),
-            {},
-        )
-        current_name = str(current.get("name") or screen_id)
-        current_hidden = bool(current.get("hidden", False))
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            name = str(user_input.get(CONF_SCREEN_NAME) or "").strip() or current_name
-            hidden = bool(user_input.get(CONF_SCREEN_HIDDEN, False))
-            if (name, hidden) != (current_name, current_hidden):
-                try:
-                    if client is None:
-                        raise SmartRemoteConnectionError("Télécommande non chargée")
-                    await client.async_update_carousel_order([{"id": screen_id, "name": name, "hidden": hidden}])
-                except Exception as err:
-                    _LOGGER.warning("Écran %s non modifié : %s", screen_id, err)
-                    errors["base"] = ERROR_CANNOT_CONNECT
-                else:
-                    entry = self._entry
-                    runtime_data = get_runtime_data(self.hass, entry.entry_id) if entry is not None else None
-                    if runtime_data is not None:
-                        await runtime_data.coordinator.async_request_refresh()
-
-            if not errors:
-                entry = self._entry
-                return self.async_create_entry(title="", data=dict(entry.options) if entry is not None else {})
-
-        return self.async_show_form(
-            step_id="screen_edit",
-            data_schema=vol.Schema({
-                vol.Required(CONF_SCREEN_NAME, default=current_name): str,
-                vol.Optional(CONF_SCREEN_HIDDEN, default=current_hidden): bool,
-            }),
-            errors=errors,
-            description_placeholders={"screen_name": current_name},
         )

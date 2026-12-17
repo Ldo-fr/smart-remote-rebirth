@@ -1,6 +1,6 @@
 """Écrans Home Assistant de la télécommande : lecture des options, migration et ordre du carrousel.
 
-Chaque écran (``{"id", "name", "entities"}`` dans ``entry.options[screens]``) devient un appareil Webhooks
+Chaque écran (``{"id", "name", "entities", "hidden"}`` dans ``entry.options[screens]``) devient un appareil Webhooks
 sur la télécommande. L'identifiant de l'écran est stable ; celui de l'appareil change à chaque envoi de
 ses boutons et est suivi dans ``entry.data[pushed_screens]``.
 """
@@ -32,6 +32,7 @@ class Screen(TypedDict):
     id: str
     name: str
     entities: list[str]
+    hidden: bool
 
 
 class PushedScreen(TypedDict):
@@ -80,6 +81,7 @@ def get_screens(options: Mapping[str, Any]) -> list[Screen]:
             "id": screen_id,
             "name": name.strip() if isinstance(name, str) and name.strip() else DEFAULT_WEBHOOK_SCREEN_NAME,
             "entities": _clean_entities(item.get("entities")),
+            "hidden": item.get("hidden") is True,
         })
     return screens
 
@@ -108,26 +110,29 @@ def get_pushed_screens(data: Mapping[str, Any]) -> dict[str, PushedScreen]:
 
 def carousel_layout(
     options: Mapping[str, Any], devices: Mapping[str, str]
-) -> tuple[list[str] | None, dict[str, str]]:
-    """Ordre à appliquer au carrousel et noms des écrans Home Assistant.
+) -> tuple[list[str | dict[str, Any]] | None, dict[str, str]]:
+    """Ordre à appliquer au carrousel, avec la visibilité et les noms des écrans Home Assistant.
 
     ``devices`` associe chaque écran à son appareil Webhooks actuel. Sans ordre enregistré, les écrans
     Home Assistant passent en tête. Un écran absent de la télécommande est ignoré.
     """
     screens = get_screens(options)
     names = {devices[s["id"]]: s["name"] for s in screens if s["id"] in devices}
+    specs: dict[str, dict[str, Any]] = {
+        s["id"]: {"id": devices[s["id"]], "hidden": s["hidden"]} for s in screens if s["id"] in devices
+    }
     raw_order = options.get(CONF_CAROUSEL_ORDER)
     if not isinstance(raw_order, list):
-        return [devices[s["id"]] for s in screens if s["id"] in devices] or None, names
+        return list(specs.values()) or None, names
 
-    ordered: list[str] = []
+    ordered: list[str | dict[str, Any]] = []
     for token in raw_order:
         if not isinstance(token, str) or not token:
             continue
         if token.startswith(HA_SCREEN_TOKEN):
-            device = devices.get(token[len(HA_SCREEN_TOKEN):])
-            if device is not None:
-                ordered.append(device)
+            spec = specs.get(token[len(HA_SCREEN_TOKEN):])
+            if spec is not None:
+                ordered.append(spec)
         elif not token.startswith(WEBHOOKS_PREFIX):
             ordered.append(token)
     return ordered or None, names
@@ -149,6 +154,7 @@ def migrate_legacy_options(options: Mapping[str, Any], data: Mapping[str, Any]) 
         "id": new_screen_id(),
         "name": raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else DEFAULT_WEBHOOK_SCREEN_NAME,
         "entities": _clean_entities(raw_entities),
+        "hidden": False,
     }
     migrated[CONF_SCREENS] = [screen]
 

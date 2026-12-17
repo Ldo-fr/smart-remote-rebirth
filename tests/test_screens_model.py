@@ -31,12 +31,12 @@ def test_invalid_screens_are_skipped_and_entities_cleaned() -> None:
             {"id": ""},
             {"id": "a", "name": "  ", "entities": ["light.x", "light.x", "sevenhugs.control.ir:tv", "bad", 3]},
             {"id": "a", "name": "Doublon"},
-            {"id": "b", "name": " Chambre ", "entities": "light.y"},
+            {"id": "b", "name": " Chambre ", "entities": "light.y", "hidden": True},
         ]
     }
     assert get_screens(options) == [
-        {"id": "a", "name": "Home Assistant", "entities": ["light.x"]},
-        {"id": "b", "name": "Chambre", "entities": []},
+        {"id": "a", "name": "Home Assistant", "entities": ["light.x"], "hidden": False},
+        {"id": "b", "name": "Chambre", "entities": [], "hidden": True},
     ]
     assert all_screen_entities({CONF_SCREENS: [{"id": "a", "entities": ["Light.X"]}]}) == {"light.x"}
 
@@ -48,17 +48,20 @@ def test_pushed_screens_ignore_unknown_devices() -> None:
 
 def test_layout_resolves_screen_references_and_skips_the_rest() -> None:
     options = {
-        CONF_SCREENS: [{"id": "a", "name": "Salon"}, {"id": "b", "name": "Chambre"}],
+        CONF_SCREENS: [{"id": "a", "name": "Salon"}, {"id": "b", "name": "Chambre", "hidden": True}],
         CONF_CAROUSEL_ORDER: [None, "", TV, "home_assistant:b", "home_assistant:gone", WEBHOOK, "home_assistant:a"],
     }
     ordered, names = carousel_layout(options, {"a": WEBHOOK, "b": "sevenhugs.control.webhooks:b"})
-    assert ordered == [TV, "sevenhugs.control.webhooks:b", WEBHOOK]
+    # Les écrans Home Assistant portent leur visibilité, réglée dans les options
+    assert ordered == [
+        TV, {"id": "sevenhugs.control.webhooks:b", "hidden": True}, {"id": WEBHOOK, "hidden": False}
+    ]
     assert names == {WEBHOOK: "Salon", "sevenhugs.control.webhooks:b": "Chambre"}
 
 
 def test_layout_without_order_puts_the_screens_first() -> None:
     options = {CONF_SCREENS: [{"id": "a", "name": "Salon"}, {"id": "b", "name": "Chambre"}]}
-    assert carousel_layout(options, {"b": WEBHOOK})[0] == [WEBHOOK]
+    assert carousel_layout(options, {"b": WEBHOOK})[0] == [{"id": WEBHOOK, "hidden": False}]
     assert carousel_layout(options, {})[0] is None
     assert carousel_layout({**options, CONF_CAROUSEL_ORDER: []}, {"b": WEBHOOK})[0] is None
 

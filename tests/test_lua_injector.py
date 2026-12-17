@@ -431,7 +431,7 @@ class TestSmartRemoteLuaInjector(UnittestAssertions):
         triggers = self.client.async_create_webhook_screen.call_args[0][0]
         self.assertEqual([t["name"] for t in triggers], ["Plafonnier Salon", "Prise Cafetière"])
         self.client.async_update_carousel_order.assert_awaited_once_with(
-            ["sevenhugs.control.webhooks:new"], names={"sevenhugs.control.webhooks:new": "Home Assistant"}
+            [{"id": "sevenhugs.control.webhooks:new", "hidden": False}], names={"sevenhugs.control.webhooks:new": "Home Assistant"}
         )
 
     async def test_sync_reads_other_entities_from_the_options(self) -> None:

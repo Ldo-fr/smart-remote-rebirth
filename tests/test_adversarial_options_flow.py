@@ -151,12 +151,7 @@ class TestSevenhugsOptionsFlowSchemaFuzzing(UnittestAssertions):
                     options=opts,
                 )
                 handler = new_options_flow(self.hass, entry)
-                for step in (
-                    handler.async_step_ha_screens,
-                    handler.async_step_ha_screen_edit,
-                    handler.async_step_carousel,
-                    handler.async_step_advanced,
-                ):
+                for step in (handler.async_step_screens, handler.async_step_advanced):
                     form = await step(None)
                     self.assertEqual(form["type"], FlowResultType.FORM)
                     self.assertIn("data_schema", form)
@@ -277,9 +272,8 @@ class TestSevenhugsOptionsFlowConcurrencyAndRapidSubmissions(UnittestAssertions)
         """Exécute 30 soumissions d'options asynchrones strictement simultanées."""
         async def submit_worker(worker_id: int) -> dict[str, Any]:
             h = new_options_flow(self.hass, self.entry)
-            h._editing_screen = None  # noqa: SLF001 - « Ajouter un écran »
             payload = {"name": f"Écran {worker_id}", "entities": [f"light.concurrent_{worker_id}"]}
-            step_res = await h.async_step_ha_screen_edit(payload)
+            step_res = await h.async_step_screens({"screens": [payload]})
             self.assertEqual(step_res["type"], FlowResultType.CREATE_ENTRY)
             return step_res["data"]
 
@@ -336,11 +330,10 @@ class TestSevenhugsOptionsFlowLifecycleIntegration(UnittestAssertions):
     async def test_duplicate_entities_deduplicated_by_lua_injector(self) -> None:
         """Vérifie que des entités en doublon soumises dans les options sont dédupliquées par l'injecteur."""
         handler = new_options_flow(self.hass, self.entry)
-        handler._editing_screen = None  # noqa: SLF001 - « Ajouter un écran »
-        res = await handler.async_step_ha_screen_edit({
+        res = await handler.async_step_screens({"screens": [{
             "name": "Salon",
             "entities": ["light.living_room", "LIGHT.LIVING_ROOM", "switch.hallway"],
-        })
+        }]})
         self.hass.config_entries.async_update_entry(self.entry, options=res["data"])
 
         runtime_data = self.entry.runtime_data
