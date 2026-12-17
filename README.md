@@ -7,6 +7,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom%20Repository-orange.svg)](https://hacs.xyz/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2%2B-blue.svg)](https://www.home-assistant.io/)
 [![Version](https://img.shields.io/github/v/release/Ldo-fr/smart-remote-rebirth?include_prereleases&color=yellow&label=version)](https://github.com/Ldo-fr/smart-remote-rebirth/releases)
+[![Quality scale: Platinum](https://img.shields.io/badge/quality%20scale-platinum-E5E4E2?logo=homeassistant)](custom_components/smart_remote_rebirth/quality_scale.yaml)
 [![CI](https://github.com/Ldo-fr/smart-remote-rebirth/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ldo-fr/smart-remote-rebirth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
