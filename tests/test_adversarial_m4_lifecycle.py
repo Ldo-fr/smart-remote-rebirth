@@ -44,7 +44,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
     AsyncSmartRemoteClient,
-    SevenhugsConnectionError,
+    SmartRemoteConnectionError,
     update_listener,
 )
 from custom_components.smart_remote_rebirth.const import (
@@ -201,7 +201,7 @@ class TestAdversarialBackgroundSync(UnittestAssertions):
         with patch.object(
             AsyncSmartRemoteClient,
             "async_push_webhooks",
-            side_effect=SevenhugsConnectionError("Simulated remote reset / Wi-Fi disconnected"),
+            side_effect=SmartRemoteConnectionError("Simulated remote reset / Wi-Fi disconnected"),
         ):
             setup_ok = await setup_via_ha(self.hass, entry)
             self.assertTrue(setup_ok)

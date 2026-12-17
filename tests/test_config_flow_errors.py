@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsConnectionError,
+    SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.config_flow import SmartRemoteConfigFlow
 from custom_components.smart_remote_rebirth.const import CONF_SERIAL_NUMBER, DOMAIN
@@ -45,9 +45,9 @@ async def test_unexpected_probe_error_shows_cannot_connect(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (SevenhugsConnectionError("remote busy"), "remote_busy"),
-        (SevenhugsConnectionError("read timeout"), "timeout_connect"),
-        (SevenhugsConnectionError("connection reset"), "cannot_connect"),
+        (SmartRemoteConnectionError("remote busy"), "remote_busy"),
+        (SmartRemoteConnectionError("read timeout"), "timeout_connect"),
+        (SmartRemoteConnectionError("connection reset"), "cannot_connect"),
         (TimeoutError(), "timeout_connect"),
         (RuntimeError("boom"), "pairing_failed"),
     ],
@@ -72,7 +72,7 @@ async def test_pairing_start_errors(
     assert result["errors"] == {"base": expected}
 
 
-@pytest.mark.parametrize("error", [SevenhugsConnectionError("reset"), RuntimeError("boom")])
+@pytest.mark.parametrize("error", [SmartRemoteConnectionError("reset"), RuntimeError("boom")])
 async def test_pin_step_errors_show_pairing_failed(
     hass: HomeAssistant,
     remote: MockSmartRemoteServer,
@@ -126,7 +126,7 @@ async def test_unreadable_settings_do_not_block_pairing(
     hass: HomeAssistant, remote: MockSmartRemoteServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = await async_start_pairing(hass, remote)
-    _first_settings_call(monkeypatch, SevenhugsConnectionError("asleep"))
+    _first_settings_call(monkeypatch, SmartRemoteConnectionError("asleep"))
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pin": PIN})
     await hass.async_block_till_done()
@@ -169,8 +169,8 @@ async def test_screen_editor_falls_back_to_basic_commands(
     hass: HomeAssistant, loaded_entry: config_entries.ConfigEntry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = loaded_entry.runtime_data.client
-    monkeypatch.setattr(client, "async_get_device_commands", _raise(SevenhugsConnectionError("asleep")))
-    monkeypatch.setattr(client, "async_get_custom_ui", _raise(SevenhugsConnectionError("asleep")))
+    monkeypatch.setattr(client, "async_get_device_commands", _raise(SmartRemoteConnectionError("asleep")))
+    monkeypatch.setattr(client, "async_get_custom_ui", _raise(SmartRemoteConnectionError("asleep")))
 
     form = await _screen_editor(hass, loaded_entry).async_step_custom_ui(None)
 
@@ -216,8 +216,8 @@ async def test_screen_editor_pushes_a_layout_without_the_current_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = loaded_entry.runtime_data.client
-    monkeypatch.setattr(client, "async_get_device_commands", _raise(SevenhugsConnectionError("x")))
-    monkeypatch.setattr(client, "async_get_custom_ui", _raise(SevenhugsConnectionError("x")))
+    monkeypatch.setattr(client, "async_get_device_commands", _raise(SmartRemoteConnectionError("x")))
+    monkeypatch.setattr(client, "async_get_custom_ui", _raise(SmartRemoteConnectionError("x")))
 
     result = await _screen_editor(hass, loaded_entry).async_step_custom_ui(
         {"custom_ui_action": "customize", "main_widget": "none", "button_keys": ["mute"], "screen_title": "Bose SOLO5"}
@@ -250,7 +250,7 @@ async def test_screen_editor_reports_a_failed_push(
     hass: HomeAssistant, loaded_entry: config_entries.ConfigEntry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        loaded_entry.runtime_data.client, "async_set_custom_ui", _raise(SevenhugsConnectionError("asleep"))
+        loaded_entry.runtime_data.client, "async_set_custom_ui", _raise(SmartRemoteConnectionError("asleep"))
     )
 
     result = await _screen_editor(hass, loaded_entry).async_step_custom_ui(

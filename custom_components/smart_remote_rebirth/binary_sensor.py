@@ -74,5 +74,3 @@ class SmartRemoteConnectivityBinarySensor(SmartRemoteBaseEntity, BinarySensorEnt
         }
 
 
-# Alias rétro-compatible
-SevenhugsConnectivityBinarySensor = SmartRemoteConnectivityBinarySensor

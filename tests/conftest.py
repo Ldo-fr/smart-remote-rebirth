@@ -114,7 +114,7 @@ def new_options_flow(hass: HomeAssistant, entry: ConfigEntry) -> SmartRemoteOpti
     """Flux d'options instancié à la main ; l'entrée est ajoutée à HA si elle ne l'est pas encore."""
     if hass.config_entries.async_get_entry(entry.entry_id) is None:
         entry.add_to_hass(hass)
-    flow = SmartRemoteOptionsFlowHandler(entry)
+    flow = SmartRemoteOptionsFlowHandler()
     flow.hass = hass
     flow.handler = entry.entry_id
     flow.flow_id = uuid4().hex

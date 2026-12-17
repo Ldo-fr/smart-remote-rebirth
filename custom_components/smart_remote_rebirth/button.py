@@ -1,9 +1,9 @@
 """Plateforme Button pour l'intégration Sevenhugs Smart Remote (SR1A).
 
 Fournit les boutons d'action diagnostique :
-- SevenhugsForceSyncButton : Forcer la synchronisation immédiate de la télémétrie.
-- SevenhugsPingButton : Émettre un ping /api/hello et rafraîchir la connexion.
-- SevenhugsBackupConfigButton : Sauvegarder la configuration (/api/config) dans le stockage de Home Assistant.
+- SmartRemoteForceSyncButton : Forcer la synchronisation immédiate de la télémétrie.
+- SmartRemotePingButton : Émettre un ping /api/hello et rafraîchir la connexion.
+- SmartRemoteBackupConfigButton : Sauvegarder la configuration (/api/config) dans le stockage de Home Assistant.
 """
 
 from __future__ import annotations
@@ -225,7 +225,3 @@ class SmartRemoteBackupConfigButton(SmartRemoteBaseEntity, ButtonEntity):
         )
 
 
-# Alias rétro-compatibles
-SevenhugsForceSyncButton = SmartRemoteForceSyncButton
-SevenhugsPingButton = SmartRemotePingButton
-SevenhugsBackupConfigButton = SmartRemoteBackupConfigButton

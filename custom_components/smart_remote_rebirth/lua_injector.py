@@ -11,9 +11,8 @@ et aux cycles de veille du matériel, et l'intégration avec le webhook local.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 import hashlib
-import inspect
 import json
 import logging
 from typing import Any
@@ -24,8 +23,8 @@ from homeassistant.core import HomeAssistant
 
 from .client import (
     AsyncSmartRemoteClient,
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
+    SmartRemoteAuthError,
+    SmartRemoteConnectionError,
 )
 from .const import (
     CONF_CAROUSEL_ORDER,
@@ -47,7 +46,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Erreurs réseau et transport tolérées lors des cycles de veille
 _NETWORK_ERRORS: tuple[type[Exception], ...] = (
-    SevenhugsConnectionError,
+    SmartRemoteConnectionError,
     TimeoutError,
     asyncio.TimeoutError,
     ConnectionError,
@@ -71,49 +70,19 @@ DEFAULT_DOMAIN_ACTIONS: dict[str, str] = {
 
 __all__ = [
     "DEFAULT_DOMAIN_ACTIONS",
-    "SevenhugsLuaInjector",
     "SmartRemoteLuaInjector",
 ]
-
-
-class _AwaitableList(list[dict[str, Any]]):
-    """Liste compatible synchrone et asynchrone (supporte à la fois appel direct et await)."""
-
-    def __await__(self) -> Generator[Any, None, _AwaitableList]:
-        async def _resolve() -> _AwaitableList:
-            return self
-
-        return _resolve().__await__()
 
 
 class SmartRemoteLuaInjector:
     """Gestionnaire de traduction et d'injection des boutons UI vers la télécommande."""
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        entry: ConfigEntry | Any,
-        client: AsyncSmartRemoteClient | Any | None = None,
-    ) -> None:
-        """Initialise l'injecteur Lua.
-
-        Prend en charge l'ordre standard (hass, entry, client) ainsi que l'ordre
-        alternatif (hass, client, entry) pour une flexibilité maximale.
-        """
-        actual_entry: Any
-        actual_client: Any
-        if hasattr(entry, "async_push_webhooks") and hasattr(client, "data"):
-            actual_client = entry
-            actual_entry = client
-        else:
-            actual_entry = entry
-            actual_client = client
-
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: AsyncSmartRemoteClient) -> None:
+        """Initialise l'injecteur Lua."""
         self.hass = hass
-        self.entry: ConfigEntry = actual_entry
-        self.client: AsyncSmartRemoteClient = actual_client
+        self.entry = entry
+        self.client = client
         self._lock = asyncio.Lock()
-        self._sync_lock = self._lock
         self._pending_resync: bool = False
 
     @property
@@ -128,36 +97,14 @@ class SmartRemoteLuaInjector:
 
     @property
     def remote_id(self) -> str:
-        """Résout l'identifiant matériel de la télécommande pour le payload."""
-        # 1. Vérification dans client.keys
-        if hasattr(self.client, "keys") and isinstance(self.client.keys, Mapping):
-            val = self.client.keys.get(CONF_REMOTE_ID)
-            if isinstance(val, str) and val:
-                return val
-        # 2. Vérification dans client._keys
-        if hasattr(self.client, "_keys") and isinstance(self.client._keys, Mapping):
-            val = self.client._keys.get(CONF_REMOTE_ID)
-            if isinstance(val, str) and val:
-                return val
-        # 3. Attribut direct sur le client (chaîne uniquement)
-        for attr in ("_remote_id", "remote_id"):
-            val = getattr(self.client, attr, None)
-            if isinstance(val, str) and val:
-                return val
-        # 4. Données de ConfigEntry
+        """Identifiant de la télécommande envoyé dans le payload (repli : numéro de série)."""
         val = self.entry.data.get(CONF_REMOTE_ID) or self.entry.data.get(CONF_SERIAL_NUMBER)
-        if isinstance(val, str) and val:
-            return val
-        return ""
+        return val if isinstance(val, str) else ""
 
     @property
     def webhook_url(self) -> str:
         """Résout l'URL complète du webhook local Home Assistant."""
         return async_generate_webhook_url(self.hass, self.entry)
-
-    def get_webhook_url(self) -> str:
-        """Alias pour webhook_url."""
-        return self.webhook_url
 
     def convert_entity_to_trigger(
         self,
@@ -197,19 +144,11 @@ class SmartRemoteLuaInjector:
 
         # Récupération du friendly_name depuis hass.states avec fallback vers entity_id
         friendly_name = normalized_entity_id
-        if hasattr(self.hass, "states") and hasattr(self.hass.states, "get"):
-            try:
-                state = self.hass.states.get(entity_id) or self.hass.states.get(normalized_entity_id)
-                if state is not None and hasattr(state, "attributes") and isinstance(state.attributes, Mapping):
-                    raw_fn = state.attributes.get("friendly_name")
-                    if isinstance(raw_fn, str) and raw_fn.strip():
-                        friendly_name = raw_fn.strip()
-            except Exception as err:
-                _LOGGER.debug(
-                    "Erreur lors de la récupération de l'état pour %s: %s",
-                    entity_id,
-                    err,
-                )
+        state = self.hass.states.get(entity_id) or self.hass.states.get(normalized_entity_id)
+        if state is not None:
+            raw_fn = state.attributes.get("friendly_name")
+            if isinstance(raw_fn, str) and raw_fn.strip():
+                friendly_name = raw_fn.strip()
 
         payload_dict = {
             "event": "button_press",
@@ -234,14 +173,13 @@ class SmartRemoteLuaInjector:
 
         Filtre les entités invalides ou doublons, extrait le friendly name et assemble
         le dictionnaire attendu par AsyncSmartRemoteClient.async_push_webhooks.
-        Compatible à la fois en appel synchrone direct et via 'await'.
         """
         if not entity_ids:
-            return _AwaitableList()
+            return []
 
         if not isinstance(entity_ids, (list, tuple, set)) or isinstance(entity_ids, (str, bytes, Mapping)):
             _LOGGER.warning("Type de collection d'entités non supporté : %r", type(entity_ids))
-            return _AwaitableList()
+            return []
 
         webhook_url = self.webhook_url
         triggers: list[dict[str, Any]] = []
@@ -263,7 +201,7 @@ class SmartRemoteLuaInjector:
                 seen_entities.add(normalized_id)
                 triggers.append(trigger)
 
-        return _AwaitableList(triggers)
+        return triggers
 
     def _get_existing_webhook_device_ids(self) -> list[str]:
         """Retourne les identifiants d'appareils sevenhugs.control.webhooks déjà présents dans le carrousel."""
@@ -326,14 +264,13 @@ class SmartRemoteLuaInjector:
                 entity_ids = []
 
             # 2. Construction des déclencheurs
-            build_res = self.async_build_triggers_from_entities(entity_ids)
-            triggers = await build_res if inspect.isawaitable(build_res) else build_res
+            triggers = self.async_build_triggers_from_entities(entity_ids)
 
             existing_wh_ids = self._get_existing_webhook_device_ids()
 
             # 3. Gestion gracieuse des déclencheurs vides (0 boutons)
             if not triggers:
-                if existing_wh_ids and hasattr(self.client, "async_delete_remote_items"):
+                if existing_wh_ids:
                     try:
                         await self.client.async_delete_remote_items(existing_wh_ids)
                         self._notify_coordinator_wake_up("lua_sync_clear")
@@ -378,7 +315,7 @@ class SmartRemoteLuaInjector:
             )
 
             try:
-                if existing_wh_ids and hasattr(self.client, "async_delete_remote_items"):
+                if existing_wh_ids:
                     try:
                         await self.client.async_delete_remote_items(existing_wh_ids)
                     except Exception as del_err:
@@ -405,7 +342,7 @@ class SmartRemoteLuaInjector:
                 self._pending_resync = True
                 return False
 
-            except SevenhugsAuthError as err:
+            except SmartRemoteAuthError as err:
                 _LOGGER.warning(
                     "Échec d'authentification lors de la synchronisation Lua vers Sevenhugs (%s) : %s",
                     self._entry_title,
@@ -465,10 +402,6 @@ class SmartRemoteLuaInjector:
 
     async def _async_post_sync_update_carousel(self) -> None:
         """Renomme et ordonne l'écran Webhooks Home Assistant dans le carrousel après synchronisation."""
-        update_fn = getattr(type(self.client), "async_update_carousel_order", None)
-        if not inspect.iscoroutinefunction(update_fn):
-            return
-
         try:
             options = dict(self.entry.options)
             wh_name = options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME)
@@ -516,5 +449,3 @@ class SmartRemoteLuaInjector:
             _LOGGER.debug("Notification coordinateur ignorée : %s", err)
 
 
-# Alias rétro-compatible
-SevenhugsLuaInjector = SmartRemoteLuaInjector

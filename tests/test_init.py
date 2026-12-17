@@ -96,7 +96,7 @@ async def test_unexpected_error_on_first_poll_is_a_setup_error(
     assert await hass.config_entries.async_unload(loaded_entry.entry_id)
 
     with patch(
-        "custom_components.smart_remote_rebirth.coordinator.SevenhugsDataUpdateCoordinator._async_update_data",
+        "custom_components.smart_remote_rebirth.coordinator.SmartRemoteDataUpdateCoordinator._async_update_data",
         side_effect=ValueError("réponse incohérente"),
     ):
         await hass.config_entries.async_setup(loaded_entry.entry_id)

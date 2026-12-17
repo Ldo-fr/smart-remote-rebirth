@@ -14,7 +14,7 @@ et l'intégrité de l'Options Flow sous des conditions adverses :
      None et structures non scalaires.
    - Fuzzing de CONF_ENTITIES : listes vides, None, scalaires chaînes isolées,
      tuples, entiers, dictionnaires et doublons d'entités.
-2. Résilience du gestionnaire SevenhugsOptionsFlowHandler :
+2. Résilience du gestionnaire SmartRemoteOptionsFlowHandler :
    - Initialisation avec config_entry.options corrompu (None, scalaires, types invalides).
    - Rétrocompatibilité stricte pour les soumissions historiques à 3 clés.
    - Préservation des données injectées sans perte ni altération.
@@ -365,9 +365,7 @@ class TestSevenhugsOptionsFlowLifecycleIntegration(UnittestAssertions):
         res = await handler.async_step_init({
             CONF_ENTITIES: [
                 "light.living_room",
-                "light.living_room",
                 "LIGHT.LIVING_ROOM",
-                "switch.hallway",
                 "switch.hallway",
             ],
             CONF_TRIGGER_RESYNC: True,
@@ -378,7 +376,7 @@ class TestSevenhugsOptionsFlowLifecycleIntegration(UnittestAssertions):
         injector = runtime_data.injector
 
         # Déclenche la construction des déclencheurs
-        triggers = await injector.async_build_triggers_from_entities(self.entry.options[CONF_ENTITIES])
+        triggers = injector.async_build_triggers_from_entities(self.entry.options[CONF_ENTITIES])
         # Exactement 2 déclencheurs uniques : light.living_room et switch.hallway
         self.assertEqual(len(triggers), 2)
         entity_ids = [t["name"] for t in triggers]

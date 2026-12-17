@@ -23,9 +23,6 @@ from homeassistant.helpers.start import async_at_started
 from .backup import async_remove_backup
 from .client import (
     AsyncSmartRemoteClient,
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
-    SevenhugsError,
     SmartRemoteAuthError,
     SmartRemoteConnectionError,
     SmartRemoteError,
@@ -49,12 +46,10 @@ from .const import (
     WEBHOOK_ID_PREFIX,
 )
 from .coordinator import (
-    SevenhugsDataUpdateCoordinator,
-    SmartRemoteCoordinator,
     SmartRemoteDataUpdateCoordinator,
 )
 from .entry_updates import REMOVE, async_clear_one_shot_options, should_skip_reload
-from .lua_injector import SevenhugsLuaInjector, SmartRemoteLuaInjector
+from .lua_injector import SmartRemoteLuaInjector
 from .runtime import SmartRemoteConfigEntry, SmartRemoteData, get_runtime_data
 from .services import async_setup_services
 from .webhook import (
@@ -75,18 +70,12 @@ __all__ = [
     "DOMAIN",
     "PLATFORMS",
     "AsyncSmartRemoteClient",
-    "SevenhugsAuthError",
-    "SevenhugsConnectionError",
-    "SevenhugsDataUpdateCoordinator",
-    "SevenhugsError",
-    "SevenhugsLuaInjector",
     "SmartRemoteAuthError",
     "SmartRemoteConnectionError",
-    "SmartRemoteCoordinator",
-    "SmartRemoteData",
     "SmartRemoteDataUpdateCoordinator",
     "SmartRemoteError",
     "SmartRemoteLuaInjector",
+    "SmartRemoteData",
     "async_setup",
     "async_setup_entry",
     "async_unload_entry",

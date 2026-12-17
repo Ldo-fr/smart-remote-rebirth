@@ -1,7 +1,7 @@
-"""Suite de tests unitaires et asynchrones pour SevenhugsLuaInjector (Phase 4 - R2 & R5).
+"""Suite de tests unitaires et asynchrones pour SmartRemoteLuaInjector (Phase 4 - R2 & R5).
 
 Couvre l'intégralité des spécifications et exigences du Lua Injector :
-1. Initialisation de SevenhugsLuaInjector et extraction des métadonnées (remote_id, hass, entry, client).
+1. Initialisation de SmartRemoteLuaInjector et extraction des métadonnées (remote_id, hass, entry, client).
 2. Génération de l'URL de webhook local conforme à smart_remote_{entry_id}.
 3. Construction des déclencheurs de boutons par domaine :
    - light -> action toggle
@@ -19,9 +19,9 @@ Couvre l'intégralité des spécifications et exigences du Lua Injector :
    - En lisant les entités depuis entry.data[CONF_ENTITIES].
    - Gestion des listes d'entités vides (aucun crash, retour True, aucun appel réseau).
 8. Gestion d'erreurs et résilience :
-   - SevenhugsConnectionError -> retourne False sans lever d'exception.
+   - SmartRemoteConnectionError -> retourne False sans lever d'exception.
    - TimeoutError / asyncio.TimeoutError -> retourne False sans lever d'exception.
-   - SevenhugsAuthError -> retourne False sans lever d'exception.
+   - SmartRemoteAuthError -> retourne False sans lever d'exception.
    - aiohttp.ClientError -> retourne False sans lever d'exception.
    - Exception inattendue -> retourne False sans lever d'exception.
    - asyncio.CancelledError -> re-levée pour respect du cycle de vie HA.
@@ -47,8 +47,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
+    SmartRemoteAuthError,
+    SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_ENTITIES,
@@ -60,7 +60,7 @@ from custom_components.smart_remote_rebirth.const import (
     WEBHOOK_ID_PREFIX,
 )
 from custom_components.smart_remote_rebirth.lua_injector import (
-    SevenhugsLuaInjector,
+    SmartRemoteLuaInjector,
 )
 from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from custom_components.smart_remote_rebirth.webhook import (
@@ -88,8 +88,8 @@ class MockRequest:
         return self._json_data
 
 
-class TestSevenhugsLuaInjector(UnittestAssertions):
-    """Suite de tests unitaires et asynchrones pour SevenhugsLuaInjector."""
+class TestSmartRemoteLuaInjector(UnittestAssertions):
+    """Suite de tests unitaires et asynchrones pour SmartRemoteLuaInjector."""
 
     @pytest.fixture(autouse=True)
     async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
@@ -148,7 +148,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
             {"friendly_name": "Téléviseur Salon"},
         )
 
-        self.injector = SevenhugsLuaInjector(
+        self.injector = SmartRemoteLuaInjector(
             hass=self.hass,
             entry=self.entry,
             client=self.client,
@@ -172,45 +172,18 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
         self.assertEqual(self.injector.remote_id, "5726")
         self.assertIsInstance(self.injector._lock, asyncio.Lock)
 
-    async def test_init_flexible_argument_order(self) -> None:
-        """Vérifie la tolérance à l'inversion d'arguments (hass, client, entry)."""
-        alt_injector = SevenhugsLuaInjector(self.hass, self.client, self.entry)
-        self.assertIs(alt_injector.entry, self.entry)
-        self.assertIs(alt_injector.client, self.client)
-        self.assertEqual(alt_injector.remote_id, "5726")
-
     async def test_init_remote_id_fallback_hierarchy(self) -> None:
-        """Vérifie la résolution de remote_id depuis entry.data puis client."""
-        # Cas 1 : remote_id dans entry.data
-        inj1 = SevenhugsLuaInjector(self.hass, self.entry, self.client)
+        """remote_id vient de entry.data, à défaut du numéro de série, sinon chaîne vide."""
+        inj1 = SmartRemoteLuaInjector(self.hass, self.entry, self.client)
         self.assertEqual(inj1.remote_id, "5726")
 
-        # Cas 2 : remote_id absent de entry.data, présent dans client.remote_id
-        entry_no_rid = MockConfigEntry(
-            entry_id="sub_entry",
-            domain=DOMAIN,
-            title="Remote",
-            data={CONF_HOST: "192.168.1.51"},
+        entry_serial = MockConfigEntry(
+            entry_id="sub_entry", domain=DOMAIN, title="Remote", data={CONF_SERIAL_NUMBER: "SN42"}
         )
-        client_with_rid = MagicMock()
-        client_with_rid.remote_id = "8899"
-        client_with_rid.keys = {}
-        inj2 = SevenhugsLuaInjector(self.hass, entry_no_rid, client_with_rid)
-        self.assertEqual(inj2.remote_id, "8899")
+        self.assertEqual(SmartRemoteLuaInjector(self.hass, entry_serial, self.client).remote_id, "SN42")
 
-        # Cas 3 : remote_id absent partout -> chaîne vide
-        client_empty = MagicMock()
-        client_empty.remote_id = None
-        client_empty.keys = {}
-        inj3 = SevenhugsLuaInjector(self.hass, entry_no_rid, client_empty)
-        self.assertEqual(inj3.remote_id, "")
-
-    async def test_remote_id_direct_mock_protection(self) -> None:
-        """Garantit qu'un MagicMock non typé ne produit pas d'objet Mock dans remote_id."""
-        raw_mock_client = MagicMock()  # Accéder à raw_mock_client.remote_id renvoie MagicMock
-        entry_no_id = MockConfigEntry(entry_id="sub2", domain=DOMAIN, title="R", data={})
-        inj = SevenhugsLuaInjector(self.hass, entry_no_id, raw_mock_client)
-        self.assertEqual(inj.remote_id, "")
+        entry_empty = MockConfigEntry(entry_id="sub_entry2", domain=DOMAIN, title="Remote", data={})
+        self.assertEqual(SmartRemoteLuaInjector(self.hass, entry_empty, self.client).remote_id, "")
 
     # =========================================================================
     # 2. GÉNÉRATION DE L'URL WEBHOOK
@@ -218,14 +191,14 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
 
     async def test_get_webhook_url_structure(self) -> None:
         """Vérifie que l'URL générée cible bien l'endpoint local smart_remote_{entry_id}."""
-        url = self.injector.get_webhook_url()
+        url = self.injector.webhook_url
         expected_url = f"http://127.0.0.1:8123/api/webhook/{WEBHOOK_ID_PREFIX}{self.entry_id}"
         self.assertEqual(url, expected_url)
 
     async def test_get_webhook_url_matches_webhook_module(self) -> None:
         """Garantit la stricte parité avec async_generate_webhook_url de webhook.py."""
         direct_url = async_generate_webhook_url(self.hass, self.entry)
-        injector_url = self.injector.get_webhook_url()
+        injector_url = self.injector.webhook_url
         self.assertEqual(injector_url, direct_url)
 
     async def test_webhook_url_property(self) -> None:
@@ -241,7 +214,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
 
     async def test_trigger_building_light_domain(self) -> None:
         """Vérifie la construction d'un déclencheur pour une lumière (action: toggle)."""
-        triggers = await self.injector.async_build_triggers_from_entities(["light.living_room_ceiling"])
+        triggers = self.injector.async_build_triggers_from_entities(["light.living_room_ceiling"])
         self.assertEqual(len(triggers), 1)
         trig = triggers[0]
 
@@ -258,7 +231,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
 
     async def test_trigger_building_switch_domain(self) -> None:
         """Vérifie la construction d'un déclencheur pour un interrupteur / prise (action: toggle)."""
-        triggers = await self.injector.async_build_triggers_from_entities(["switch.kitchen_plug"])
+        triggers = self.injector.async_build_triggers_from_entities(["switch.kitchen_plug"])
         self.assertEqual(len(triggers), 1)
         trig = triggers[0]
 
@@ -272,7 +245,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
 
     async def test_trigger_building_scene_domain(self) -> None:
         """Vérifie la construction d'un déclencheur pour une scène (action: turn_on)."""
-        triggers = await self.injector.async_build_triggers_from_entities(["scene.cinema_night"])
+        triggers = self.injector.async_build_triggers_from_entities(["scene.cinema_night"])
         self.assertEqual(len(triggers), 1)
         trig = triggers[0]
 
@@ -285,7 +258,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
 
     async def test_trigger_building_media_player_domain(self) -> None:
         """Vérifie la construction d'un déclencheur pour un media_player (action: toggle)."""
-        triggers = await self.injector.async_build_triggers_from_entities(["media_player.living_room_tv"])
+        triggers = self.injector.async_build_triggers_from_entities(["media_player.living_room_tv"])
         self.assertEqual(len(triggers), 1)
         trig = triggers[0]
 
@@ -301,7 +274,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
         self.hass.states.async_set("fan.ceiling", "on", {"friendly_name": "Ventilateur"})
         self.hass.states.async_set("input_boolean.away", "off", {"friendly_name": "Mode Absent"})
 
-        triggers = await self.injector.async_build_triggers_from_entities(["fan.ceiling", "input_boolean.away"])
+        triggers = self.injector.async_build_triggers_from_entities(["fan.ceiling", "input_boolean.away"])
         self.assertEqual(len(triggers), 2)
 
         body_fan = json.loads(triggers[0]["body"])
@@ -314,7 +287,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
 
     async def test_trigger_building_unsupported_domain_skipped(self) -> None:
         """Vérifie qu'un domaine non supporté est ignoré avec warning."""
-        triggers = await self.injector.async_build_triggers_from_entities(["climate.living_room_ac"])
+        triggers = self.injector.async_build_triggers_from_entities(["climate.living_room_ac"])
         self.assertEqual(len(triggers), 0)
 
     # =========================================================================
@@ -365,16 +338,6 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
         self.assertIsNotNone(trigger)
         self.assertEqual(trigger["name"], "Lumière Étoilée & Café ✨")
 
-    async def test_friendly_name_exception_in_states_get(self) -> None:
-        """Vérifie la résilience si hass.states.get lève une exception."""
-        bad_states = MagicMock()
-        bad_states.get.side_effect = RuntimeError("Corrupted state machine")
-        self.hass.states = bad_states
-
-        trigger = self.injector.convert_entity_to_trigger("light.faulty")
-        self.assertIsNotNone(trigger)
-        self.assertEqual(trigger["name"], "light.faulty")
-
     # =========================================================================
     # 5. VALIDATION DU FORMAT ET SCHÉMA VOLUPTUOUS DU CORPS (BODY)
     # =========================================================================
@@ -387,7 +350,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
             "scene.cinema_night",
             "media_player.living_room_tv",
         ]
-        triggers = await self.injector.async_build_triggers_from_entities(entity_ids)
+        triggers = self.injector.async_build_triggers_from_entities(entity_ids)
         self.assertEqual(len(triggers), 4)
 
         for trig in triggers:
@@ -419,18 +382,18 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
 
     async def test_build_triggers_empty_list(self) -> None:
         """Vérifie qu'une liste vide d'entités retourne immédiatement une liste vide."""
-        triggers = await self.injector.async_build_triggers_from_entities([])
+        triggers = self.injector.async_build_triggers_from_entities([])
         self.assertEqual(triggers, [])
 
     async def test_build_triggers_none_input(self) -> None:
         """Vérifie qu'une entrée None retourne une liste vide."""
-        triggers = await self.injector.async_build_triggers_from_entities(None)
+        triggers = self.injector.async_build_triggers_from_entities(None)
         self.assertEqual(triggers, [])
 
     async def test_build_triggers_skips_malformed_entries(self) -> None:
         """Vérifie que les éléments non valides (None, sans point, vide) sont ignorés sans crash."""
         bad_entities = ["", "invalid_no_dot", None, 12345, ".leading_dot", "trailing_dot.", "light.living_room_ceiling"]
-        triggers = await self.injector.async_build_triggers_from_entities(bad_entities)  # type: ignore[arg-type]
+        triggers = self.injector.async_build_triggers_from_entities(bad_entities)  # type: ignore[arg-type]
         self.assertEqual(len(triggers), 1)
         self.assertEqual(triggers[0]["name"], "Plafonnier Salon")
 
@@ -442,14 +405,14 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
             "light.living_room_ceiling",
             "switch.kitchen_plug",
         ]
-        triggers = await self.injector.async_build_triggers_from_entities(entities)
+        triggers = self.injector.async_build_triggers_from_entities(entities)
         self.assertEqual(len(triggers), 2)
         self.assertEqual(triggers[0]["name"], "Plafonnier Salon")
         self.assertEqual(triggers[1]["name"], "Prise Cafetière")
 
     async def test_build_triggers_case_insensitivity(self) -> None:
         """Vérifie la tolérance à la casse des entités."""
-        triggers = await self.injector.async_build_triggers_from_entities(["LIGHT.LIVING_ROOM_CEILING"])
+        triggers = self.injector.async_build_triggers_from_entities(["LIGHT.LIVING_ROOM_CEILING"])
         self.assertEqual(len(triggers), 1)
         body = json.loads(triggers[0]["body"])
         self.assertEqual(body["domain"], "light")
@@ -459,16 +422,6 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
         """Vérifie qu'une chaîne passée directement retourne une liste vide."""
         triggers = self.injector.async_build_triggers_from_entities("light.living_room_ceiling")
         self.assertEqual(triggers, [])
-
-    async def test_build_triggers_awaitable_and_sync_compatible(self) -> None:
-        """Vérifie que la méthode peut être appelée avec await ou en synchrone."""
-        # Appel synchrone direct
-        res_sync = self.injector.async_build_triggers_from_entities(["light.living_room_ceiling"])
-        self.assertEqual(len(res_sync), 1)
-
-        # Appel avec await
-        res_async = await self.injector.async_build_triggers_from_entities(["light.living_room_ceiling"])
-        self.assertEqual(len(res_async), 1)
 
     # =========================================================================
     # 7. SYNCHRONISATION ASYNCHRONE (async_sync_entities)
@@ -552,8 +505,8 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
     # =========================================================================
 
     async def test_async_sync_entities_handles_sevenhugs_connection_error(self) -> None:
-        """Vérifie que SevenhugsConnectionError est intercepté et retourne False sans crash."""
-        self.client.async_push_webhooks.side_effect = SevenhugsConnectionError("Remote offline")
+        """Vérifie que SmartRemoteConnectionError est intercepté et retourne False sans crash."""
+        self.client.async_push_webhooks.side_effect = SmartRemoteConnectionError("Remote offline")
         res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
         self.assertFalse(res)
 
@@ -570,8 +523,8 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
         self.assertFalse(res)
 
     async def test_async_sync_entities_handles_sevenhugs_auth_error(self) -> None:
-        """Vérifie que SevenhugsAuthError est intercepté et retourne False."""
-        self.client.async_push_webhooks.side_effect = SevenhugsAuthError("Session invalidated")
+        """Vérifie que SmartRemoteAuthError est intercepté et retourne False."""
+        self.client.async_push_webhooks.side_effect = SmartRemoteAuthError("Session invalidated")
         res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
         self.assertFalse(res)
 

@@ -60,12 +60,12 @@ from custom_components.smart_remote_rebirth import (
     DOMAIN,
 )
 from custom_components.smart_remote_rebirth.binary_sensor import (
-    SevenhugsConnectivityBinarySensor,
+    SmartRemoteConnectivityBinarySensor,
 )
 from custom_components.smart_remote_rebirth.button import (
-    SevenhugsBackupConfigButton,
-    SevenhugsForceSyncButton,
-    SevenhugsPingButton,
+    SmartRemoteBackupConfigButton,
+    SmartRemoteForceSyncButton,
+    SmartRemotePingButton,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_SERIAL_NUMBER,
@@ -122,12 +122,12 @@ class TestLocalizationValidationAndInterpolation(UnittestAssertions):
         # Instanciation de l'ensemble des entités de production (FR-3 : 4 entités actives)
         entities_by_platform: dict[str, list[Any]] = {
             "binary_sensor": [
-                SevenhugsConnectivityBinarySensor(dummy_coordinator, dummy_entry),
+                SmartRemoteConnectivityBinarySensor(dummy_coordinator, dummy_entry),
             ],
             "button": [
-                SevenhugsForceSyncButton(dummy_coordinator, dummy_entry),
-                SevenhugsPingButton(dummy_coordinator, dummy_entry),
-                SevenhugsBackupConfigButton(dummy_coordinator, dummy_entry),
+                SmartRemoteForceSyncButton(dummy_coordinator, dummy_entry),
+                SmartRemotePingButton(dummy_coordinator, dummy_entry),
+                SmartRemoteBackupConfigButton(dummy_coordinator, dummy_entry),
             ],
         }
 

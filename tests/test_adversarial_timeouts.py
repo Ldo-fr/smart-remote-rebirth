@@ -3,7 +3,7 @@
 Vérifie de manière empirique et exhaustive :
 1. Capture stricte de TimeoutError, asyncio.TimeoutError, aiohttp.ServerTimeoutError dans _raw_encrypted_request.
 2. Reconnexion transparente et incrémentation de génération sur timeout unique.
-3. Encapsulation stricte en SevenhugsConnectionError en cas de timeout persistant (zéro exception brute).
+3. Encapsulation stricte en SmartRemoteConnectionError en cas de timeout persistant (zéro exception brute).
 4. Résistance aux timeouts en cascade (timeout pendant le re-handshake).
 5. Résistance sous salve concurrente avec injection chaotique de timeouts et coupures.
 6. Encapsulation des timeouts sur Pair-Setup (M1, M3, M5) et Push-Webhooks.
@@ -20,7 +20,7 @@ import pytest
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsConnectionError,
+    SmartRemoteConnectionError,
 )
 from tests.mock_remote import MockSmartRemoteServer
 
@@ -104,12 +104,12 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
 
             self.session._request = make_mock(injected_exc)
 
-            with self.assertRaises(SevenhugsConnectionError) as cm:
+            with self.assertRaises(SmartRemoteConnectionError) as cm:
                 await self.client._raw_encrypted_request("GET", "/api/settings")
 
             exc = cm.exception
             # Vérifications strictes
-            self.assertIsInstance(exc, SevenhugsConnectionError)
+            self.assertIsInstance(exc, SmartRemoteConnectionError)
             self.assertFalse(self.client.is_verified, "L'état de session doit être réinitialisé à False")
             self.assertIs(exc.__cause__, injected_exc, "La cause d'origine doit être préservée via 'from err'")
             self.assertIn("Erreur réseau lors de GET /api/settings", str(exc))
@@ -144,7 +144,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         self.session._request = orig_request
 
     async def test_03_async_request_persistent_timeout_encapsulation(self) -> None:
-        """Vérifie qu'un timeout persistant lève SevenhugsConnectionError et jamais un TimeoutError brut."""
+        """Vérifie qu'un timeout persistant lève SmartRemoteConnectionError et jamais un TimeoutError brut."""
         await self.client.async_pair_verify()
 
         orig_request = self.session._request
@@ -157,11 +157,11 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         self.session._request = mock_req
 
         # L'appelant NE DOIT JAMAIS recevoir TimeoutError
-        with self.assertRaises(SevenhugsConnectionError) as cm:
+        with self.assertRaises(SmartRemoteConnectionError) as cm:
             await self.client.async_request("GET", "/api/settings")
 
         exc = cm.exception
-        self.assertIsInstance(exc, SevenhugsConnectionError)
+        self.assertIsInstance(exc, SmartRemoteConnectionError)
         self.assertNotEqual(type(exc), TimeoutError)
         self.assertNotEqual(type(exc), asyncio.TimeoutError)
         self.assertIn("Erreur réseau lors de GET /api/settings", str(exc))
@@ -188,10 +188,10 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
 
         self.session._request = mock_req
 
-        with self.assertRaises(SevenhugsConnectionError) as cm:
+        with self.assertRaises(SmartRemoteConnectionError) as cm:
             await self.client.async_request("GET", "/api/settings")
 
-        self.assertIsInstance(cm.exception, SevenhugsConnectionError)
+        self.assertIsInstance(cm.exception, SmartRemoteConnectionError)
         self.assertIn("Pair-Verify M1", str(cm.exception))
         self.assertFalse(self.client.is_verified)
 
@@ -235,7 +235,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
 
         successes = [r for r in results if isinstance(r, dict) and r.get("config_id")]
         raw_timeouts = [r for r in results if isinstance(r, (TimeoutError, asyncio.TimeoutError))]
-        conn_errors = [r for r in results if isinstance(r, SevenhugsConnectionError)]
+        conn_errors = [r for r in results if isinstance(r, SmartRemoteConnectionError)]
 
         self.assertEqual(len(raw_timeouts), 0, "AUCUN TimeoutError brut ne doit fuiter vers l'appelant")
         self.assertEqual(len(successes), 30, f"Les 30 requêtes doivent aboutir après reconnexion (succès: {len(successes)}, err: {len(conn_errors)})")
@@ -251,7 +251,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
             raise TimeoutError("Timeout M1")
 
         self.session._request = timeout_m1
-        with self.assertRaises(SevenhugsConnectionError) as cm:
+        with self.assertRaises(SmartRemoteConnectionError) as cm:
             await self.client.async_pair_setup_m1()
         self.assertIn("Pair-Setup M1", str(cm.exception))
 
@@ -260,7 +260,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
             raise TimeoutError("Timeout M3")
 
         self.session._request = timeout_m3
-        with self.assertRaises(SevenhugsConnectionError) as cm:
+        with self.assertRaises(SmartRemoteConnectionError) as cm:
             await self.client.async_pair_setup_finish("1234", b"\x11" * 16, b"\x22" * 384)
         self.assertIn("Pair-Setup M3", str(cm.exception))
 
@@ -269,8 +269,8 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
             raise TimeoutError("Timeout Webhooks")
 
         self.session._request = timeout_webhooks
-        with self.assertRaises(SevenhugsConnectionError) as cm:
+        with self.assertRaises(SmartRemoteConnectionError) as cm:
             await self.client.async_push_webhooks(["Trigger|POST|http://ha:8123/webhook"])
-        self.assertIsInstance(cm.exception, SevenhugsConnectionError)
+        self.assertIsInstance(cm.exception, SmartRemoteConnectionError)
 
         self.session._request = orig_request

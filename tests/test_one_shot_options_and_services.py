@@ -33,7 +33,7 @@ from custom_components.smart_remote_rebirth import (
     async_setup,
     update_listener,
 )
-from custom_components.smart_remote_rebirth.client import AsyncSmartRemoteClient, SevenhugsConnectionError
+from custom_components.smart_remote_rebirth.client import AsyncSmartRemoteClient, SmartRemoteConnectionError
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
     CONF_CLIENT_PRIVATE_KEY,
@@ -135,7 +135,7 @@ class TestOneShotOptions(UnittestAssertions):
 
     async def test_delete_devices_kept_when_deletion_fails(self) -> None:
         entry = _make_entry(self.server, "del_fail", {CONF_DELETE_DEVICES: [PANASONIC_ID], CONF_AUTO_SYNC_WEBHOOKS: False})
-        failing = AsyncMock(side_effect=SevenhugsConnectionError("Remote asleep"))
+        failing = AsyncMock(side_effect=SmartRemoteConnectionError("Remote asleep"))
         with patch.object(AsyncSmartRemoteClient, "async_delete_remote_items", failing):
             await self._setup(entry)
         self.assertEqual(entry.options[CONF_DELETE_DEVICES], [PANASONIC_ID])
@@ -166,7 +166,7 @@ class TestOneShotOptions(UnittestAssertions):
         entry = _make_entry(
             self.server, "resync_fail", {CONF_ENTITIES: ["light.salon"], CONF_TRIGGER_RESYNC: True, CONF_AUTO_SYNC_WEBHOOKS: False}
         )
-        failing = AsyncMock(side_effect=SevenhugsConnectionError("Remote asleep"))
+        failing = AsyncMock(side_effect=SmartRemoteConnectionError("Remote asleep"))
         with patch.object(AsyncSmartRemoteClient, "async_push_webhooks", failing):
             await self._setup(entry)
         self.assertIs(entry.options[CONF_TRIGGER_RESYNC], True)
