@@ -89,8 +89,10 @@ async def test_entry_id_is_required_with_several_remotes(
 ) -> None:
     second_entry = await async_pair_remote(hass, second_remote)
 
-    with pytest.raises(ServiceValidationError, match="entry_id"):
+    with pytest.raises(ServiceValidationError) as several:
         await hass.services.async_call(DOMAIN, SERVICE_SET_CAROUSEL_ORDER, {"items": ["Bose SOLO5"]}, blocking=True)
+    assert several.value.translation_key == "several_remotes"
+    assert loaded_entry.entry_id in str(several.value)
 
     await hass.services.async_call(
         DOMAIN,

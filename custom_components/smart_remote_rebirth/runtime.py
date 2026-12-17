@@ -1,9 +1,4 @@
-"""Données d'exécution d'une télécommande chargée.
-
-Un seul objet par ConfigEntry, rangé à la fois dans ``entry.runtime_data`` et dans
-``hass.data[DOMAIN][entry_id]`` (les services et le webhook retrouvent la télécommande par son
-``entry_id``).
-"""
+"""Données d'exécution d'une télécommande chargée, rangées dans ``entry.runtime_data``."""
 
 from __future__ import annotations
 
@@ -11,9 +6,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-
-from .const import DOMAIN
 
 if TYPE_CHECKING:
     import aiohttp
@@ -41,6 +35,16 @@ class SmartRemoteData:
     sync_task: asyncio.Task[Any] | None = None
 
 
+type SmartRemoteConfigEntry = ConfigEntry[SmartRemoteData]
+
+
 def get_runtime_data(hass: HomeAssistant, entry_id: str) -> SmartRemoteData | None:
-    """Données d'exécution de la télécommande, ou None si elle n'est pas chargée."""
-    return hass.data.get(DOMAIN, {}).get(entry_id)
+    """Données d'exécution de la télécommande, ou None si elle n'est pas (ou plus) chargée.
+
+    Disponibles dès le début du setup, avant que l'entrée ne passe à l'état LOADED.
+    """
+    entry = hass.config_entries.async_get_entry(entry_id)
+    # ConfigEntry déclare runtime_data sans valeur : l'attribut n'existe qu'une fois affecté,
+    # et Home Assistant le supprime après le déchargement
+    runtime_data = getattr(entry, "runtime_data", None)
+    return runtime_data if isinstance(runtime_data, SmartRemoteData) else None

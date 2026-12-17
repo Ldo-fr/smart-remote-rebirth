@@ -206,7 +206,7 @@ class TestAdversarialBackgroundSync(UnittestAssertions):
             setup_ok = await setup_via_ha(self.hass, entry)
             self.assertTrue(setup_ok)
             # L'intégration est fonctionnelle malgré l'échec de la synchronisation de fond
-            self.assertIn(entry.entry_id, self.hass.data[DOMAIN])
+            self.assertIsNotNone(entry.runtime_data)
             await asyncio.sleep(0.05)
 
         await unload_via_ha(self.hass, entry)

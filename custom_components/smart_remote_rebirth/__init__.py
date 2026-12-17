@@ -53,7 +53,7 @@ from .coordinator import (
 )
 from .entry_updates import REMOVE, async_clear_one_shot_options, should_skip_reload
 from .lua_injector import SevenhugsLuaInjector, SmartRemoteLuaInjector
-from .runtime import SmartRemoteData
+from .runtime import SmartRemoteConfigEntry, SmartRemoteData, get_runtime_data
 from .services import async_setup_services
 from .webhook import (
     async_build_secret_webhook_id,
@@ -101,7 +101,7 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: SmartRemoteConfigEntry) -> bool:
     """Initialise l'intégration Smart Remote Rebirth à partir d'une ConfigEntry."""
     host = entry.data[CONF_HOST]
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
@@ -123,15 +123,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Injecteur Server-Driven UI Lua (Phase 4 / Requirement R2)
     injector = SmartRemoteLuaInjector(hass, entry, client)
 
-    # Double stockage préalable : hass.data (requis par R1) et entry.runtime_data (HA 2024+)
-    # Permet à async_unload_entry de nettoyer proprement les ressources si first_refresh échoue
+    # Rangé avant le premier rafraîchissement : async_unload_entry libère ainsi les ressources
+    # si la suite du setup échoue
     runtime_data = SmartRemoteData(
         client=client,
         session=session,
         coordinator=coordinator,
         injector=injector,
     )
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime_data
     # Pas de garde hasattr() : ConfigEntry déclare runtime_data sans valeur, l'attribut
     # n'existe qu'une fois affecté (hasattr() le voyait donc absent dans le vrai Home Assistant).
     entry.runtime_data = runtime_data
@@ -250,7 +249,7 @@ def _async_ensure_secret_webhook_id(hass: HomeAssistant, entry: ConfigEntry) -> 
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: SmartRemoteConfigEntry) -> bool:
     """Décharge l'intégration et libère proprement le webhook, les plateformes, la session et le socket TCP."""
     # 1. Désenregistrement immédiat du webhook local pour rejeter tout nouvel appel entrant
     async_unregister_webhook(hass, entry)
@@ -260,7 +259,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
 
     # 3. Arrêt des tâches en cours, fermeture du client et libération de la session HTTP
-    data: SmartRemoteData | None = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    data = get_runtime_data(hass, entry.entry_id)
     if data is not None:
         await data.coordinator.async_cancel_pending_resync()
 
@@ -277,10 +276,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # 4. Réinitialisation explicite de runtime_data
     entry.runtime_data = None
-
-    # 5. Nettoyage de l'espace de domaine si vide (les services restent enregistrés, cf. async_setup)
-    if DOMAIN in hass.data and not hass.data[DOMAIN]:
-        hass.data.pop(DOMAIN, None)
 
     return True
 

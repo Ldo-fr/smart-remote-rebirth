@@ -132,5 +132,49 @@
         "name": "Sauvegarder la configuration"
       }
     }
+  },
+  "exceptions": {
+    "force_sync_failed": {
+      "message": "Échec de la synchronisation forcée Smart Remote : {error}"
+    },
+    "buttons_push_failed": {
+      "message": "Échec du renvoi des boutons vers la Smart Remote : la télécommande est peut-être en veille, réveillez-la puis réessayez"
+    },
+    "ping_auth_failed": {
+      "message": "Échec d'authentification lors du ping Smart Remote : {error}"
+    },
+    "ping_unreachable": {
+      "message": "Impossible de joindre la télécommande Smart Remote lors du ping : {error}"
+    },
+    "ping_failed": {
+      "message": "Erreur inattendue lors du ping Smart Remote : {error}"
+    },
+    "backup_auth_failed": {
+      "message": "Échec d'authentification lors de la sauvegarde Smart Remote : {error}"
+    },
+    "backup_unreachable": {
+      "message": "Impossible de joindre la télécommande Smart Remote pour sauvegarder la configuration : {error}"
+    },
+    "backup_failed": {
+      "message": "Erreur inattendue lors de la sauvegarde Smart Remote : {error}"
+    },
+    "no_remote_loaded": {
+      "message": "Aucune télécommande Smart Remote n'est configurée ou chargée"
+    },
+    "remote_not_loaded": {
+      "message": "Télécommande Smart Remote introuvable ou non chargée pour entry_id {entry_id}"
+    },
+    "several_remotes": {
+      "message": "Plusieurs télécommandes Smart Remote sont configurées : précisez « entry_id » parmi {entry_ids}"
+    },
+    "carousel_update_failed": {
+      "message": "Échec de la mise à jour du carrousel Smart Remote : {error}"
+    },
+    "custom_ui_failed": {
+      "message": "Échec de la configuration Custom UI 6x12 pour {device} : {error}"
+    },
+    "custom_ui_restore_failed": {
+      "message": "Échec de la restauration Custom UI pour {device} : {error}"
+    }
   }
 }

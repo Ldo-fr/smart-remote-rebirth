@@ -53,7 +53,6 @@ async def test_runtime_data_is_set_at_setup_and_cleared_at_unload(
     hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
 ) -> None:
     runtime_data = loaded_entry.runtime_data
-    assert runtime_data is hass.data[DOMAIN][loaded_entry.entry_id]
     assert runtime_data.coordinator.data is not None
     assert runtime_data.client is not None
 
@@ -82,7 +81,7 @@ async def test_failed_platform_setup_releases_everything(
         await hass.async_block_till_done()
 
     assert loaded_entry.state is ConfigEntryState.SETUP_ERROR
-    assert loaded_entry.entry_id not in hass.data.get(DOMAIN, {})
+    assert getattr(loaded_entry, "runtime_data", None) is None
     assert async_get_webhook_id(loaded_entry) not in hass.data.get("webhook", {})
     # Les sessions HTTP non fermées seraient signalées par le contrôle de nettoyage du plugin
 
@@ -104,4 +103,4 @@ async def test_unexpected_error_on_first_poll_is_a_setup_error(
         await hass.async_block_till_done()
 
     assert loaded_entry.state in (ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR)
-    assert loaded_entry.entry_id not in hass.data.get(DOMAIN, {})
+    assert getattr(loaded_entry, "runtime_data", None) is None

@@ -23,13 +23,14 @@ gestionnaire de flux, registres d'appareils et d'entités, pile HTTP, registre d
 |---|---|
 | `test_config_flow.py` | Appairage manuel et Zeroconf, PIN (formats, erreurs), télécommande occupée ou injoignable, coupure pendant l'échange de clés, appareil déjà configuré, mise à jour d'adresse par Zeroconf, reconfiguration, réauthentification, libération des sessions HTTP |
 | `test_init.py` | Appareil et entités créés, rechargement, nouvelle tentative de setup quand la télécommande est injoignable, `runtime_data`, nettoyage complet après un échec d'installation |
-| `test_coordinator_and_entities.py` | Télécommande endormie (trois sondages manqués avant la déconnexion), reconnexion, synchronisation des boutons relancée au réveil, boutons de diagnostic, réauthentification d'une télécommande réinitialisée |
+| `test_coordinator_and_entities.py` | Télécommande endormie (trois sondages manqués avant la déconnexion, un seul message dans le journal), reconnexion, synchronisation des boutons relancée au réveil, boutons de diagnostic, réauthentification d'une télécommande réinitialisée |
 | `test_options_flow.py` | Menu, enregistrement des options avec rechargement, bornes de l'intervalle, suppression d'appareils (option ponctuelle) |
 | `test_webhook.py` | Boucle complète (options → boutons poussés sur la télécommande → appui → service), refus par défaut, entités exposées, domaines et actions autorisés, variantes de payload, erreurs 400 / 403 / 405, identifiant secret, réveil du coordinateur |
 | `test_webhook_migration.py` | Ancienne URL de webhook servie jusqu'au remplacement des boutons, avec les mêmes contrôles |
 | `test_services.py` | Services disponibles sans télécommande, carrousel, interface personnalisée, validation des paramètres, `entry_id` requis avec plusieurs télécommandes |
 | `test_diagnostics.py` | Diagnostics téléchargeables, sans aucun secret |
 | `test_dynamic_api_version.py` | Négociation de la version d'API avec les anciens firmwares |
+| `test_translations.py` | Chaque erreur levée a son message, avec les bons placeholders, en anglais et en français ; mêmes clés dans toutes les langues |
 
 Les nouveaux tests s'écrivent de préférence dans ce style : passer par `hass.config_entries`, les
 services et la pile HTTP plutôt que d'appeler les fonctions de l'intégration directement.

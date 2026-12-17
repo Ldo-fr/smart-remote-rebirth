@@ -20,8 +20,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .client import SmartRemoteAuthError, SmartRemoteConnectionError
+from .const import DOMAIN
 from .coordinator import SmartRemoteDataUpdateCoordinator
 from .entity import SmartRemoteBaseEntity
+from .runtime import SmartRemoteConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +42,7 @@ _COMMUNICATION_ERRORS = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: SmartRemoteConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Initialise la plateforme button à partir d'une ConfigEntry.
@@ -89,7 +91,7 @@ class SmartRemoteForceSyncButton(SmartRemoteBaseEntity, ButtonEntity):
                 err,
             )
             raise HomeAssistantError(
-                f"Échec de la synchronisation forcée Smart Remote : {err}"
+                translation_domain=DOMAIN, translation_key="force_sync_failed", translation_placeholders={"error": str(err)}
             ) from err
 
         if getattr(self.coordinator, "resync_pending", False) is not True:
@@ -98,10 +100,7 @@ class SmartRemoteForceSyncButton(SmartRemoteBaseEntity, ButtonEntity):
         injector = self.coordinator._get_injector()
         _LOGGER.info("Synchronisation forcée : renvoi des boutons vers %s", self.entity_id or self.name)
         if not await injector.async_sync_entities():
-            raise HomeAssistantError(
-                "Échec du renvoi des boutons vers la Smart Remote : la télécommande est peut-être en veille, "
-                "réveillez-la puis réessayez"
-            )
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="buttons_push_failed")
 
 
 class SmartRemotePingButton(SmartRemoteBaseEntity, ButtonEntity):
@@ -130,17 +129,17 @@ class SmartRemotePingButton(SmartRemoteBaseEntity, ButtonEntity):
         except SmartRemoteAuthError as err:
             _LOGGER.error("Session non authentifiée lors du ping sur %s : %s", self.entry.title, err)
             raise HomeAssistantError(
-                f"Échec d'authentification lors du ping Smart Remote : {err}"
+                translation_domain=DOMAIN, translation_key="ping_auth_failed", translation_placeholders={"error": str(err)}
             ) from err
         except _COMMUNICATION_ERRORS as err:
             _LOGGER.warning("Télécommande inaccessible lors du ping (%s) : %s", self.entry.title, err)
             raise HomeAssistantError(
-                f"Impossible de joindre la télécommande Smart Remote lors du ping : {err}"
+                translation_domain=DOMAIN, translation_key="ping_unreachable", translation_placeholders={"error": str(err)}
             ) from err
         except Exception as err:
             _LOGGER.error("Erreur inattendue lors du ping de %s : %s", self.entry.title, err, exc_info=True)
             raise HomeAssistantError(
-                f"Erreur inattendue lors du ping Smart Remote : {err}"
+                translation_domain=DOMAIN, translation_key="ping_failed", translation_placeholders={"error": str(err)}
             ) from err
 
 
@@ -185,17 +184,17 @@ class SmartRemoteBackupConfigButton(SmartRemoteBaseEntity, ButtonEntity):
         except SmartRemoteAuthError as err:
             _LOGGER.error("Session non authentifiée lors du backup sur %s : %s", self.entry.title, err)
             raise HomeAssistantError(
-                f"Échec d'authentification lors de la sauvegarde Smart Remote : {err}"
+                translation_domain=DOMAIN, translation_key="backup_auth_failed", translation_placeholders={"error": str(err)}
             ) from err
         except _COMMUNICATION_ERRORS as err:
             _LOGGER.warning("Télécommande inaccessible lors du backup (%s) : %s", self.entry.title, err)
             raise HomeAssistantError(
-                f"Impossible de joindre la télécommande Smart Remote pour sauvegarder la configuration : {err}"
+                translation_domain=DOMAIN, translation_key="backup_unreachable", translation_placeholders={"error": str(err)}
             ) from err
         except Exception as err:
             _LOGGER.error("Erreur inattendue lors de la sauvegarde de %s : %s", self.entry.title, err, exc_info=True)
             raise HomeAssistantError(
-                f"Erreur inattendue lors de la sauvegarde Smart Remote : {err}"
+                translation_domain=DOMAIN, translation_key="backup_failed", translation_placeholders={"error": str(err)}
             ) from err
 
 

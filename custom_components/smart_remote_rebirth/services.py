@@ -168,22 +168,27 @@ def resolve_runtime_data(hass: HomeAssistant, entry_id: str | None = None) -> Sm
     Sans ``entry_id``, l'appel n'est accepté que si une seule télécommande est chargée :
     avec plusieurs, choisir arbitrairement la première risquerait de modifier la mauvaise.
     """
-    loaded: dict[str, SmartRemoteData] = dict(hass.data.get(DOMAIN, {}))
+    loaded: dict[str, SmartRemoteData] = {
+        entry.entry_id: entry.runtime_data for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+    }
     if not loaded:
-        raise ServiceValidationError("Aucune télécommande Smart Remote n'est configurée ou chargée")
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_remote_loaded")
 
     if entry_id:
         target = loaded.get(entry_id)
         if target is None:
             raise ServiceValidationError(
-                f"Télécommande Smart Remote introuvable ou non chargée pour entry_id={entry_id!r}"
+                translation_domain=DOMAIN,
+                translation_key="remote_not_loaded",
+                translation_placeholders={"entry_id": entry_id},
             )
         return target
 
     if len(loaded) > 1:
         raise ServiceValidationError(
-            "Plusieurs télécommandes Smart Remote sont configurées : précisez « entry_id » "
-            f"parmi {', '.join(sorted(loaded))}"
+            translation_domain=DOMAIN,
+            translation_key="several_remotes",
+            translation_placeholders={"entry_ids": ", ".join(sorted(loaded))},
         )
     return next(iter(loaded.values()))
 
@@ -231,7 +236,11 @@ async def _async_handle_set_carousel_order(hass: HomeAssistant, call: Any) -> No
         )
         await coordinator.async_request_refresh()
     except Exception as err:
-        raise HomeAssistantError(f"Échec de la mise à jour du carrousel Smart Remote : {err}") from err
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="carousel_update_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
 
 
 async def _async_handle_set_custom_ui_layout(hass: HomeAssistant, call: Any) -> None:
@@ -270,7 +279,11 @@ async def _async_handle_set_custom_ui_layout(hass: HomeAssistant, call: Any) -> 
     except HomeAssistantError:
         raise
     except Exception as err:
-        raise HomeAssistantError(f"Échec de la configuration Custom UI 6x12 pour {target!r} : {err}") from err
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="custom_ui_failed",
+            translation_placeholders={"device": str(target), "error": str(err)},
+        ) from err
 
 
 async def _async_handle_restore_custom_ui_layout(hass: HomeAssistant, call: Any) -> None:
@@ -285,7 +298,11 @@ async def _async_handle_restore_custom_ui_layout(hass: HomeAssistant, call: Any)
     except HomeAssistantError:
         raise
     except Exception as err:
-        raise HomeAssistantError(f"Échec de la restauration Custom UI pour {target!r} : {err}") from err
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="custom_ui_restore_failed",
+            translation_placeholders={"device": str(target), "error": str(err)},
+        ) from err
 
 
 SERVICES: tuple[tuple[str, Any, Any], ...] = (

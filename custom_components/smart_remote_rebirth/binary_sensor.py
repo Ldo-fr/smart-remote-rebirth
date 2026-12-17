@@ -20,6 +20,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import SmartRemoteDataUpdateCoordinator
 from .entity import SmartRemoteBaseEntity
+from .runtime import SmartRemoteConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ PARALLEL_UPDATES = 0
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: SmartRemoteConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Configure la plateforme binary_sensor pour Smart Remote Rebirth."""

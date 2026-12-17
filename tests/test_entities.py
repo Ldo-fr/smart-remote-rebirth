@@ -364,7 +364,7 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
         self.client.side_effects["/api/hello"] = SevenhugsAuthError("Session invalid")
         with self.assertRaises(HomeAssistantError) as ctx1:
             await button.async_press()
-        self.assertIn("Échec d'authentification lors du ping", str(ctx1.exception))
+        self.assertEqual(ctx1.exception.translation_key, "ping_auth_failed")
 
         # 2. Erreurs réseau / communication (_COMMUNICATION_ERRORS)
         for net_err in [
@@ -376,13 +376,13 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
             self.client.side_effects["/api/hello"] = net_err
             with self.assertRaises(HomeAssistantError) as ctx2:
                 await button.async_press()
-            self.assertIn("Impossible de joindre la télécommande", str(ctx2.exception))
+            self.assertEqual(ctx2.exception.translation_key, "ping_unreachable")
 
         # 3. Exception inattendue
         self.client.side_effects["/api/hello"] = ValueError("Unexpected corruption")
         with self.assertRaises(HomeAssistantError) as ctx3:
             await button.async_press()
-        self.assertIn("Erreur inattendue lors du ping", str(ctx3.exception))
+        self.assertEqual(ctx3.exception.translation_key, "ping_failed")
 
 
     async def test_backup_config_button_error_translations(self) -> None:
@@ -393,19 +393,19 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
         self.client.side_effects["/api/config"] = SevenhugsAuthError("Token expired")
         with self.assertRaises(HomeAssistantError) as ctx1:
             await button.async_press()
-        self.assertIn("Échec d'authentification lors de la sauvegarde", str(ctx1.exception))
+        self.assertEqual(ctx1.exception.translation_key, "backup_auth_failed")
 
         # 2. Erreurs réseau
         self.client.side_effects["/api/config"] = SevenhugsConnectionError("Connection timeout")
         with self.assertRaises(HomeAssistantError) as ctx2:
             await button.async_press()
-        self.assertIn("Impossible de joindre la télécommande Smart Remote pour sauvegarder", str(ctx2.exception))
+        self.assertEqual(ctx2.exception.translation_key, "backup_unreachable")
 
         # 3. Erreur inattendue
         self.client.side_effects["/api/config"] = TypeError("Serialization bug")
         with self.assertRaises(HomeAssistantError) as ctx3:
             await button.async_press()
-        self.assertIn("Erreur inattendue lors de la sauvegarde", str(ctx3.exception))
+        self.assertEqual(ctx3.exception.translation_key, "backup_failed")
 
     async def test_button_async_setup_entry(self) -> None:
         """Vérifie l'enregistrement des 3 boutons de diagnostic."""

@@ -293,7 +293,7 @@ class TestAdversarialWebhookCoverage(UnittestAssertions):
         mock_coordinator = MagicMock()
         mock_coordinator.async_handle_wake_up = AsyncMock()
 
-        self.hass.data.setdefault(DOMAIN, {})[self.entry_id] = SmartRemoteData(
+        self.entry.runtime_data = SmartRemoteData(
             client=MagicMock(), session=MagicMock(), coordinator=mock_coordinator, injector=MagicMock()
         )
 

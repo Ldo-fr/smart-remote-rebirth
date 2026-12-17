@@ -23,7 +23,7 @@ def _entity_id(hass: HomeAssistant, entry: ConfigEntry, key: str) -> str:
 
 
 def _coordinator(hass: HomeAssistant, entry: ConfigEntry):
-    return hass.data[DOMAIN][entry.entry_id].coordinator
+    return entry.runtime_data.coordinator
 
 
 async def _refresh(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -88,7 +88,7 @@ async def test_failed_sync_is_retried_on_reconnection(
 ) -> None:
     hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
     await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
-    injector = hass.data[DOMAIN][loaded_entry.entry_id].injector
+    injector = loaded_entry.runtime_data.injector
     port = remote.port
     await remote.stop()
     remote.lua_webhook_buttons.clear()
@@ -118,7 +118,7 @@ async def test_force_sync_button_pushes_pending_buttons(
     assert remote.lua_webhook_buttons == []
 
     # Synchronisation en attente : l'appui renvoie les boutons
-    hass.data[DOMAIN][loaded_entry.entry_id].injector._pending_resync = True  # noqa: SLF001
+    loaded_entry.runtime_data.injector._pending_resync = True  # noqa: SLF001
     await _press(hass, force_sync)
     assert [button["name"] for button in remote.lua_webhook_buttons] == ["Cuisine"]
 
@@ -135,10 +135,14 @@ async def test_ping_and_backup_buttons(
     assert hass.states.get(backup).attributes["last_backup_sections"] == ["devices", "components", "rooms", "settings"]
 
     await remote.stop()
-    with pytest.raises(HomeAssistantError, match="joindre"):
+    with pytest.raises(HomeAssistantError) as ping_error:
         await _press(hass, ping)
-    with pytest.raises(HomeAssistantError, match="joindre"):
+    assert ping_error.value.translation_key == "ping_unreachable"
+    # Message traduit dans la langue de Home Assistant (anglais par défaut)
+    assert str(ping_error.value).startswith("Could not reach the Smart Remote while pinging it")
+    with pytest.raises(HomeAssistantError) as backup_error:
         await _press(hass, backup)
+    assert backup_error.value.translation_key == "backup_unreachable"
 
 
 async def test_forgotten_controller_starts_reauthentication(
@@ -153,3 +157,24 @@ async def test_forgotten_controller_starts_reauthentication(
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
     assert flows[0]["context"]["entry_id"] == loaded_entry.entry_id
+
+
+async def test_unavailable_remote_is_logged_once(
+    hass: HomeAssistant,
+    loaded_entry: ConfigEntry,
+    remote: MockSmartRemoteServer,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Règle « log-when-unavailable » : un message à la perte de la télécommande, pas à chaque sondage."""
+    port = remote.port
+    await remote.stop()
+
+    for _ in range(6):
+        await _refresh(hass, loaded_entry)
+    lost = [r for r in caplog.records if "ne répond plus" in r.getMessage()]
+    assert len(lost) == 1
+
+    caplog.clear()
+    await remote.start(port)
+    await _refresh(hass, loaded_entry)
+    assert any("recovered" in r.getMessage() for r in caplog.records)

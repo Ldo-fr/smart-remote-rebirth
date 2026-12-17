@@ -175,6 +175,11 @@ class TestLocalizationValidationAndInterpolation(UnittestAssertions):
             "sn": "a06fe048b48b260139",
             "host": "192.168.1.42",
             "device_name": "Bose SOLO5",
+            # Placeholders des messages d'erreur (section exceptions)
+            "error": "timeout",
+            "entry_id": "01J0ABCDEF",
+            "entry_ids": "01J0ABCDEF, 01J0GHIJKL",
+            "device": "Bose SOLO5",
         }
 
         for fname, doc in (("strings.json", self.strings), ("en.json", self.en), ("fr.json", self.fr)):
@@ -241,8 +246,10 @@ class TestLocalizationValidationAndInterpolation(UnittestAssertions):
                 tokens = token_regex.findall(text)
                 if tokens:
                     for case in adversarial_test_cases:
+                        # Même valeur hostile pour les placeholders des messages d'erreur
+                        values = {**case, **{t: case["device_name"] for t in tokens if t not in case}}
                         # Le formatage doit réussir sans exception ni corruption de mémoire
-                        formatted = text.format(**case)
+                        formatted = text.format(**values)
                         self.assertIsInstance(formatted, str)
                         # Pour le cas volumineux, la taille doit refléter l'injection
                         if isinstance(case["sn"], str) and len(case["sn"]) == 10000:

@@ -153,11 +153,9 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
             entry=self.entry,
             client=self.client,
         )
-        self.hass.data[DOMAIN] = {
-            self.entry_id: SmartRemoteData(
-                client=self.client, session=MagicMock(), coordinator=MagicMock(), injector=self.injector
-            )
-        }
+        self.entry.runtime_data = SmartRemoteData(
+            client=self.client, session=MagicMock(), coordinator=MagicMock(), injector=self.injector
+        )
         self.entry.add_to_hass(self.hass)
         yield
 
@@ -624,7 +622,7 @@ class TestSevenhugsLuaInjector(UnittestAssertions):
         mock_coordinator = MagicMock()
         mock_coordinator.async_handle_wake_up = AsyncMock()
 
-        self.hass.data[DOMAIN][self.entry_id].coordinator = mock_coordinator
+        self.entry.runtime_data.coordinator = mock_coordinator
 
         res = await self.injector.async_sync_entities(["light.living_room_ceiling"])
         self.assertTrue(res)
