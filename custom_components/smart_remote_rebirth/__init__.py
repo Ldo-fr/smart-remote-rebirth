@@ -275,8 +275,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: SmartRemoteConfigEntry)
         # comme un mauvais usage) : on la détache de son connecteur partagé.
         data.session.detach()
 
-    # 4. Réinitialisation explicite de runtime_data
-    entry.runtime_data = None
+    # 4. Retrait de runtime_data, comme le fait Home Assistant après un déchargement (utile aussi
+    # quand async_setup_entry échoue et décharge l'entrée lui-même)
+    if hasattr(entry, "runtime_data"):
+        object.__delattr__(entry, "runtime_data")
 
     return True
 

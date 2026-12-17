@@ -3,7 +3,7 @@
 Les services sont enregistrés une seule fois dans ``async_setup`` (et non à chaque ConfigEntry),
 conformément aux règles Home Assistant : ils restent déclarés même sans télécommande chargée et
 renvoient alors une erreur explicite. Chaque service valide ses paramètres par un schéma
-voluptuous avant exécution.
+probatio (le fork de voluptuous de Home Assistant) avant exécution.
 """
 
 from __future__ import annotations
@@ -14,7 +14,11 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-import voluptuous as vol
+
+try:
+    import probatio as vol
+except ImportError:  # Home Assistant antérieur à probatio, le fork de voluptuous qu'il utilise désormais
+    import voluptuous as vol  # type: ignore[no-redef]
 
 from .const import (
     CONF_PIN_HA_FIRST,
@@ -45,7 +49,7 @@ DEFAULT_TOP_ICON = "speakers"
 
 
 # ============================================================================
-# 1. VALIDATEURS (fonctions simples, compatibles avec toutes les versions de voluptuous)
+# 1. VALIDATEURS (fonctions simples, compatibles avec probatio comme avec voluptuous)
 # ============================================================================
 
 def _non_empty_string(value: Any) -> str:

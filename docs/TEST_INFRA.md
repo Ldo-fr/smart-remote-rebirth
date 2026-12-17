@@ -11,9 +11,11 @@ python3.14 -m venv .venv
 .venv/bin/python -m pytest
 # Avec la couverture de code (échoue sous 95 %, seuil du niveau Silver de Home Assistant)
 .venv/bin/python -m pytest --cov
+# Typage strict de l'intégration (niveau Platinum), réglé dans pyproject.toml
+.venv/bin/python -m mypy
 ```
 
-La CI exécute la suite avec la couverture, et Dependabot tient à jour la version du plugin (et donc celle de
+La CI vérifie le typage puis exécute la suite avec la couverture, et Dependabot tient à jour la version du plugin (et donc celle de
 Home Assistant) chaque mois.
 
 ## 1. Tests de bout en bout

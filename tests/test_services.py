@@ -7,8 +7,8 @@ from collections.abc import AsyncIterator
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+import probatio as vol
 import pytest
-import voluptuous as vol
 
 from custom_components.smart_remote_rebirth.const import (
     DOMAIN,

@@ -85,4 +85,6 @@ rules:
   inject-websession:
     status: done
     comment: Uses a session created by async_create_clientsession.
-  strict-typing: todo
+  strict-typing:
+    status: done
+    comment: mypy --strict passes on the whole integration, checked in CI (settings in pyproject.toml).

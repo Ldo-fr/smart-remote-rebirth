@@ -52,6 +52,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements_test.txt
 
+      - name: Check strict typing
+        run: |
+          python -m mypy
+
       - name: Run test suite
         run: |
           python -m pytest --cov

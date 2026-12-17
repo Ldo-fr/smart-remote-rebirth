@@ -42,3 +42,9 @@ source = ["custom_components.smart_remote_rebirth"]
 fail_under = 95
 show_missing = true
 skip_covered = true
+
+[tool.mypy]
+# Niveau Platinum de Home Assistant : typage strict de toute l'intégration
+python_version = "3.14"
+files = ["custom_components/smart_remote_rebirth"]
+strict = true
