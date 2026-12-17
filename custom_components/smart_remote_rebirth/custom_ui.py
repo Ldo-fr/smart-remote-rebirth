@@ -527,11 +527,9 @@ def build_custom_ui_payload(
         top_section = copy.deepcopy(dict(existing_layout["top"]))
     else:
         effective_top_key = top_key.strip() if isinstance(top_key, str) and top_key.strip() else "power"
-        existing_top = (
-            existing_layout.get("top")
-            if isinstance(existing_layout, Mapping) and isinstance(existing_layout.get("top"), Mapping)
-            else {}
-        )
+        existing_top: Mapping[str, Any] = {}
+        if isinstance(existing_layout, Mapping) and isinstance(existing_layout.get("top"), Mapping):
+            existing_top = existing_layout["top"]
         top_section = {
             "id": str(existing_top.get("id") or f"top_{device_id[:8]}"),
             "type": "top",

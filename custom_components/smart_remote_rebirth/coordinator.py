@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -30,6 +30,9 @@ from .const import (
     DOMAIN,
 )
 from .runtime import get_runtime_data
+
+if TYPE_CHECKING:
+    from .lua_injector import SmartRemoteLuaInjector
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -202,7 +205,7 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Nouvelle tentative de synchronisation des boutons
     # =========================================================================
 
-    def _get_injector(self) -> Any | None:
+    def _get_injector(self) -> SmartRemoteLuaInjector | None:
         """Retourne l'injecteur Lua de cette ConfigEntry, s'il est initialisé."""
         runtime_data = get_runtime_data(self.hass, self.entry.entry_id)
         return runtime_data.injector if runtime_data is not None else None
@@ -225,6 +228,8 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._resync_task is not None and not self._resync_task.done():
             return False
         injector = self._get_injector()
+        if injector is None:
+            return False
         _LOGGER.info(
             "Télécommande %s réveillée (%s) : nouvelle tentative de synchronisation des boutons",
             self.name,

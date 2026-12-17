@@ -1,0 +1,15 @@
+{
+  "entity": {
+    "button": {
+      "force_sync": {
+        "default": "mdi:sync"
+      },
+      "ping": {
+        "default": "mdi:network-outline"
+      },
+      "backup_config": {
+        "default": "mdi:cloud-download"
+      }
+    }
+  }
+}

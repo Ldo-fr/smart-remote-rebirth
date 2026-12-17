@@ -1,3 +1,5 @@
 # Tests (tests/) exécutés contre un vrai Home Assistant (Python 3.14 requis).
 # Le plugin fige la version de Home Assistant qu'il installe (2026.10.4 pour celle-ci).
 pytest-homeassistant-custom-component==0.13.375
+# Typage strict de l'intégration (niveau Platinum), vérifié contre les types de ce Home Assistant
+mypy==2.5.0

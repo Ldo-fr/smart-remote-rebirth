@@ -11,7 +11,7 @@ et aux cycles de veille du matériel, et l'intégration avec le webhook local.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
 import inspect
 import json
 import logging
@@ -74,11 +74,11 @@ __all__ = [
 ]
 
 
-class _AwaitableList(list):
+class _AwaitableList(list[dict[str, Any]]):
     """Liste compatible synchrone et asynchrone (supporte à la fois appel direct et await)."""
 
-    def __await__(self):
-        async def _resolve():
+    def __await__(self) -> Generator[Any, None, _AwaitableList]:
+        async def _resolve() -> _AwaitableList:
             return self
 
         return _resolve().__await__()
@@ -98,6 +98,8 @@ class SmartRemoteLuaInjector:
         Prend en charge l'ordre standard (hass, entry, client) ainsi que l'ordre
         alternatif (hass, client, entry) pour une flexibilité maximale.
         """
+        actual_entry: Any
+        actual_client: Any
         if hasattr(entry, "async_push_webhooks") and hasattr(client, "data"):
             actual_client = entry
             actual_entry = client
@@ -106,8 +108,8 @@ class SmartRemoteLuaInjector:
             actual_client = client
 
         self.hass = hass
-        self.entry = actual_entry
-        self.client = actual_client
+        self.entry: ConfigEntry = actual_entry
+        self.client: AsyncSmartRemoteClient = actual_client
         self._lock = asyncio.Lock()
         self._sync_lock = self._lock
         self._pending_resync: bool = False

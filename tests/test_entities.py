@@ -23,9 +23,9 @@ Couvre l'intégralité des spécifications des entités et plateformes :
    - async_setup_entry : résolution du coordinateur et enregistrement des 2 capteurs binaires.
 4. Plateforme Button (button.py) :
    - PARALLEL_UPDATES = 0.
-   - SevenhugsForceSyncButton : EntityCategory.DIAGNOSTIC, icône mdi:sync, async_press appelant async_request_refresh.
-   - SevenhugsPingButton : EntityCategory.DIAGNOSTIC, icône mdi:network-outline, async_press (/api/hello puis refresh).
-   - SevenhugsBackupConfigButton : EntityCategory.DIAGNOSTIC, icône mdi:cloud-download, async_press (/api/config), extra_state_attributes.
+   - SevenhugsForceSyncButton : EntityCategory.DIAGNOSTIC, async_press appelant async_request_refresh.
+   - SevenhugsPingButton : EntityCategory.DIAGNOSTIC, async_press (/api/hello puis refresh).
+   - SevenhugsBackupConfigButton : EntityCategory.DIAGNOSTIC, async_press (/api/config), extra_state_attributes.
    - Matrice exhaustive de traduction d'exceptions vers HomeAssistantError.
    - async_setup_entry : résolution du coordinateur et enregistrement des 3 boutons.
 5. Cycle de vie et intégration multi-plateformes (__init__.py) :
@@ -344,7 +344,6 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
         button = SevenhugsPingButton(self.coord, self.entry)
         self.assertIsInstance(button, ButtonEntity)
         self.assertEqual(button.entity_category, EntityCategory.DIAGNOSTIC)
-        self.assertEqual(button.icon, "mdi:network-outline")
         self.assertEqual(button.unique_id, "SR1A_BUTTON_789_ping")
 
         with patch.object(self.coord, "async_request_refresh", AsyncMock()) as mock_refresh:

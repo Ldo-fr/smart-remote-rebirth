@@ -44,11 +44,11 @@ import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.core_config import async_process_ha_core_config
+import probatio as vol
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
-import voluptuous as vol
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
@@ -299,6 +299,9 @@ class TestAdversarialWebhookCoverage(UnittestAssertions):
 
         fired_events = []
 
+        # @callback : appelé dans la boucle, pendant async_fire (sans lui, HA l'exécute dans un
+        # thread et l'assertion qui suit peut passer avant)
+        @callback
         def event_listener(event):
             fired_events.append(event)
 

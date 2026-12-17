@@ -10,14 +10,18 @@ from typing import Any
 import aiohttp
 from homeassistant import config_entries
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import AbortFlow, FlowResult, section as ha_section
+from homeassistant.data_entry_flow import AbortFlow, section as ha_section
 from homeassistant.helpers import device_registry as dr, selector
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-import voluptuous as vol
+
+try:
+    import probatio as vol
+except ImportError:  # Home Assistant antérieur à probatio, le fork de voluptuous qu'il utilise désormais
+    import voluptuous as vol  # type: ignore[no-redef]
 
 from .client import AsyncSmartRemoteClient, SevenhugsAuthError, SevenhugsConnectionError
 from .const import (
@@ -114,7 +118,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._pair_session = None
         await _async_close_client_and_session(client, session)
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Étape manuelle de saisie de l'hôte et du port."""
         errors: dict[str, str] = {}
 
@@ -143,13 +147,13 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_zeroconf(self, discovery_info: ZeroconfServiceInfo) -> FlowResult:
+    async def async_step_zeroconf(self, discovery_info: ZeroconfServiceInfo) -> config_entries.ConfigFlowResult:
         """Étape de découverte automatique via Zeroconf mDNS."""
         props = discovery_info.properties or {}
 
-        sn = _decode_prop(props.get("sn") or props.get(b"sn"))
-        remote_id = _decode_prop(props.get("id") or props.get(b"id"))
-        fw = _decode_prop(props.get("fw") or props.get(b"fw"))
+        sn = _decode_prop(props.get("sn"))
+        remote_id = _decode_prop(props.get("id"))
+        fw = _decode_prop(props.get("fw"))
         host = discovery_info.host
         port = discovery_info.port or DEFAULT_PORT
 
@@ -166,7 +170,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return await self.async_step_zeroconf_confirm()
 
-    async def async_step_zeroconf_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_zeroconf_confirm(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Dialogue de confirmation pour la télécommande découverte."""
         if user_input is not None:
             return await self.async_step_pair_init()
@@ -181,7 +185,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
-    async def async_step_pair_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_pair_init(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Initialisation de l'appairage non-bloquante avec écran d'attente (~16s)."""
         errors: dict[str, str] = {}
 
@@ -239,7 +243,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_pair_pin(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_pair_pin(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Saisie et validation du code PIN, échange cryptographique et création ConfigEntry."""
         errors: dict[str, str] = {}
 
@@ -385,7 +389,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Reconfiguration de l'adresse IP / hôte sans ré-appairage cryptographique."""
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
@@ -416,7 +420,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> config_entries.ConfigFlowResult:
         """Déclenche la ré-authentification pour renouveler les clés de session."""
         self._reauth_entry = self._get_reauth_entry()
         self.host = self._reauth_entry.data.get(CONF_HOST, "")
@@ -425,7 +429,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.remote_id = self._reauth_entry.data.get(CONF_REMOTE_ID, "")
         return await self.async_step_reauth_confirm()
 
-    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Confirmation de la réauthentification."""
         if user_input is not None:
             return await self.async_step_pair_init({})
@@ -517,7 +521,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         self._selected_custom_device: str = ""
         self._menu_device_map: dict[int, str] = {}
         try:
-            self.config_entry = config_entry  # type: ignore[misc]
+            self.config_entry = config_entry  # type: ignore[misc, assignment]
         except Exception:
             pass
 
@@ -528,7 +532,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             if idx_str.isdigit():
                 idx = int(idx_str)
 
-                async def _step_device(user_input: dict[str, Any] | None = None) -> FlowResult:
+                async def _step_device(user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
                     return await self._async_open_custom_device_by_index(idx, user_input)
 
                 return _step_device
@@ -536,7 +540,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
 
     async def _async_open_custom_device_by_index(
         self, idx: int, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> config_entries.ConfigFlowResult:
         """Ouvre directement l'éditeur graphique 6x12 pour l'appareil sélectionné en 1 clic dans le menu."""
         if idx not in self._menu_device_map:
             customizable = [
@@ -575,7 +579,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         except Exception:
             return None
 
-    def _get_remote_carousel_options(self, exclude_webhooks: bool = False) -> list[dict[str, str]]:
+    def _get_remote_carousel_options(self, exclude_webhooks: bool = False) -> list[selector.SelectOptionDict]:
         """Extrait la liste des appareils/groupes présents dans le carrousel de la télécommande."""
         entry = self._entry
         runtime_data = get_runtime_data(self.hass, entry.entry_id) if entry is not None else None
@@ -594,7 +598,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         if not isinstance(carousel, list):
             return []
 
-        select_options: list[dict[str, str]] = []
+        select_options: list[selector.SelectOptionDict] = []
         for item in carousel:
             if not isinstance(item, Mapping) or not item.get("id"):
                 continue
@@ -609,7 +613,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             })
         return select_options
 
-    def _get_ha_entity_options(self, selected_entities: list[str]) -> list[dict[str, str]]:
+    def _get_ha_entity_options(self, selected_entities: list[str]) -> list[selector.SelectOptionDict]:
         """Construit les options de sélection pour toutes les entités Home Assistant éligibles."""
         hass = getattr(self, "hass", None)
         allowed_domains = set(DEFAULT_EXPOSED_DOMAINS)
@@ -653,13 +657,13 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
 
         selected_set = set(selected_entities)
         selected_opts = [
-            {"value": eid, "label": entity_map[eid]}
+            selector.SelectOptionDict(value=eid, label=entity_map[eid])
             for eid in selected_entities
             if eid in entity_map
         ]
         other_opts = sorted(
             (
-                {"value": eid, "label": label}
+                selector.SelectOptionDict(value=eid, label=label)
                 for eid, label in entity_map.items()
                 if eid not in selected_set
             ),
@@ -667,7 +671,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         )
         return selected_opts + other_opts
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Menu d'accueil 1-clic (Carrousel/Entités HA + 1 bouton 'Personnaliser' par appareil)."""
         if user_input is not None:
             return await self.async_step_carousel(user_input)
@@ -699,7 +703,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             menu_options=menu_options,
         )
 
-    async def async_step_carousel(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_carousel(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Formulaire dédié à la gestion des entités HA, de l'ordre du carrousel et des paramètres avancés."""
         if user_input is not None:
             processed_input = dict(user_input)
@@ -756,7 +760,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
 
         return await self._async_render_carousel_form(step_id="carousel")
 
-    async def _async_render_carousel_form(self, step_id: str = "carousel") -> FlowResult:
+    async def _async_render_carousel_form(self, step_id: str = "carousel") -> config_entries.ConfigFlowResult:
         """Construit et retourne le formulaire des entités HA, du carrousel et des paramètres avancés."""
         entry = self._entry
         options = dict(entry.options) if entry is not None else {}
@@ -781,11 +785,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         unified_options = remote_options + ha_options
         default_selected = remote_ids + ha_entities
 
-        dropdown_mode = (
-            selector.SelectSelectorMode.DROPDOWN
-            if hasattr(selector, "SelectSelectorMode")
-            else "dropdown"
-        )
+        dropdown_mode = selector.SelectSelectorMode.DROPDOWN
 
         raw_polling = options.get(CONF_POLLING_INTERVAL, DEFAULT_POLLING_INTERVAL)
         default_polling = (
@@ -847,7 +847,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             data_schema=data_schema,
         )
 
-    async def async_step_custom_ui(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_custom_ui(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Étape graphique de personnalisation d'un écran et de sa grille 6x12 (Jalon v0.6)."""
         comp_id = self._selected_custom_device
         client, carousel = self._get_runtime_client_and_carousel()
@@ -914,7 +914,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
                 return self.async_create_entry(title="", data=self._pending_options)
 
         # Chargement en direct des commandes et de la disposition actuelle de l'appareil
-        cmd_options: list[dict[str, str]] = []
+        cmd_options: list[selector.SelectOptionDict] = []
         default_top_key = "power"
         default_main_widget = "volume_channel"
         default_buttons: list[str] = []
@@ -987,17 +987,13 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             ):
                 cmd_options.append({"value": fallback_k, "label": fallback_lbl})
 
-        dropdown_mode = (
-            selector.SelectSelectorMode.DROPDOWN
-            if hasattr(selector, "SelectSelectorMode")
-            else "dropdown"
-        )
+        dropdown_mode = selector.SelectSelectorMode.DROPDOWN
 
-        action_options = [
+        action_options: list[selector.SelectOptionDict] = [
             {"value": "customize", "label": "🎨 Personnaliser la grille 6x12 / Customize 6x12 grid"},
             {"value": "restore", "label": "🔄 Restaurer l'écran d'origine / Restore factory layout"},
         ]
-        main_widget_options = [
+        main_widget_options: list[selector.SelectOptionDict] = [
             {"value": "volume_channel", "label": "🔊 Volume +/- & Chaîne +/- (6x6)"},
             {"value": "navigation", "label": "🧭 Croix directionnelle + OK (6x6)"},
             {"value": "arrows_trackpad", "label": "👆 Pavé tactile Trackpad (6x6)"},

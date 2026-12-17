@@ -18,7 +18,11 @@ from aiohttp import web
 from homeassistant.components import webhook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-import voluptuous as vol
+
+try:
+    import probatio as vol
+except ImportError:  # Home Assistant antérieur à probatio, le fork de voluptuous qu'il utilise désormais
+    import voluptuous as vol  # type: ignore[no-redef]
 
 from .const import (
     CONF_ENTITIES,

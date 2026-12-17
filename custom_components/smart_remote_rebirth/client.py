@@ -9,6 +9,7 @@ et l'automatisation de l'assistant Lua Webhooks.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 import json
 import logging
 from typing import Any
@@ -74,6 +75,12 @@ SevenhugsAuthError = SmartRemoteAuthError
 SevenhugsConnectionError = SmartRemoteConnectionError
 
 
+
+def _tlv_error(value: bytes) -> int:
+    """Code d'erreur porté par le tag TLV 0x07 (entier petit-boutiste, souvent sur un octet)."""
+    return int.from_bytes(value, "little")
+
+
 class AsyncSmartRemoteClient:
     """Client HTTP asynchrone Keep-Alive pour Sevenhugs Smart Remote."""
 
@@ -85,7 +92,7 @@ class AsyncSmartRemoteClient:
         self,
         host: str,
         session: aiohttp.ClientSession,
-        keys: dict,
+        keys: dict[str, Any],
     ) -> None:
         """Initialise le client avec l'adresse IP, la session aiohttp dédiée et les clés."""
         self.host = host
@@ -293,7 +300,7 @@ class AsyncSmartRemoteClient:
         # 3. Traitement de M2
         m2_tlv = decode_tlv(raw_m2)
         if 0x07 in m2_tlv:
-            raise SevenhugsAuthError(f"Pair-Verify M2 a renvoyé l'erreur tag 0x07 = {m2_tlv[0x07]}")
+            raise SevenhugsAuthError(f"Pair-Verify M2 a renvoyé l'erreur tag 0x07 = {_tlv_error(m2_tlv[0x07])}")
 
         remote_eph_pk = m2_tlv.get(0x03)
         enc_m2 = m2_tlv.get(0x05)
@@ -354,11 +361,11 @@ class AsyncSmartRemoteClient:
         # 5. Traitement de M4
         m4_tlv = decode_tlv(raw_m4)
         if 0x07 in m4_tlv:
-            raise SevenhugsAuthError(f"Pair-Verify M4 a retourné l'erreur tag 0x07 = {m4_tlv[0x07]}")
+            raise SevenhugsAuthError(f"Pair-Verify M4 a retourné l'erreur tag 0x07 = {_tlv_error(m4_tlv[0x07])}")
 
         state_m4 = m4_tlv.get(0x06)
         if state_m4 not in (4, b"\x04"):
-            raise SevenhugsAuthError(f"État M4 inattendu : {state_m4}")
+            raise SevenhugsAuthError(f"État M4 inattendu : {state_m4!r}")
 
         # 6. Dérivation des clés symétriques de contrôle
         self._session_write_key = hkdf_sha512(
@@ -390,8 +397,8 @@ class AsyncSmartRemoteClient:
         self,
         method: str,
         path: str,
-        json_data: dict | None = None,
-    ) -> dict:
+        json_data: dict[str, Any] | None = None,
+    ) -> Any:
         """Émet une requête chiffrée avec reconnexion et ré-authentification transparentes.
 
         Chaque requête réserve une place sous ``MAX_REQUESTS_PER_SESSION_KEY`` avant d'être envoyée
@@ -449,8 +456,8 @@ class AsyncSmartRemoteClient:
         self,
         method: str,
         path: str,
-        json_data: dict | None = None,
-    ) -> dict:
+        json_data: dict[str, Any] | None = None,
+    ) -> Any:
         """Exécute l'émission brute HTTP chiffrée avec ChaCha20-Poly1305."""
         if not self._session_write_key or not self._session_read_key:
             raise SevenhugsAuthError("Clés de session manquantes. Handshake Pair-Verify requis.")
@@ -591,7 +598,7 @@ class AsyncSmartRemoteClient:
 
         m2_tlv = decode_tlv(raw_m2)
         if 0x07 in m2_tlv:
-            raise SevenhugsAuthError(f"Pair-Setup M2 a retourné l'erreur code {m2_tlv[0x07]}")
+            raise SevenhugsAuthError(f"Pair-Setup M2 a retourné l'erreur code {_tlv_error(m2_tlv[0x07])}")
 
         salt = m2_tlv.get(0x02)
         b_bytes = m2_tlv.get(0x03)
@@ -632,7 +639,7 @@ class AsyncSmartRemoteClient:
 
         m4_tlv = decode_tlv(raw_m4)
         if 0x07 in m4_tlv:
-            raise SevenhugsAuthError(f"Pair-Setup M4 a rejeté le code PIN (erreur {m4_tlv[0x07]})")
+            raise SevenhugsAuthError(f"Pair-Setup M4 a rejeté le code PIN (erreur {_tlv_error(m4_tlv[0x07])})")
 
         server_m2 = m4_tlv.get(0x04)
         if not server_m2 or not verify_srp_m2(a_bytes, m1_proof, shared_key_k, server_m2):
@@ -684,7 +691,7 @@ class AsyncSmartRemoteClient:
 
         m6_tlv = decode_tlv(raw_m6)
         if 0x07 in m6_tlv:
-            raise SevenhugsAuthError(f"Pair-Setup M6 a retourné une erreur {m6_tlv[0x07]}")
+            raise SevenhugsAuthError(f"Pair-Setup M6 a retourné une erreur {_tlv_error(m6_tlv[0x07])}")
 
         enc_m6 = m6_tlv.get(0x05)
         if not enc_m6:
@@ -710,13 +717,13 @@ class AsyncSmartRemoteClient:
         state: str | None,
         item_id: str | None = None,
         list_id: str | None = None,
-        inputs: dict | None = None,
-    ) -> dict:
+        inputs: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Construit un payload JSON universel pour l'assistant /rom/webapp/resources/setup.lua."""
         if state is None:
             return {}
-        payload: dict = {"state": state}
-        sub: dict = {}
+        payload: dict[str, Any] = {"state": state}
+        sub: dict[str, Any] = {}
         if inputs:
             for k, v in inputs.items():
                 payload[k] = v
@@ -736,7 +743,7 @@ class AsyncSmartRemoteClient:
                 payload[container] = dict(sub)
         return payload
 
-    async def async_push_webhooks(self, triggers: list[dict | str]) -> bool:
+    async def async_push_webhooks(self, triggers: Sequence[dict[str, Any] | str]) -> bool:
         """Automatise l'assistant Lua /api/devices/sevenhugs.control.webhooks/setup avec cookie 7HUGS_SID."""
         manifests = await self.async_request("GET", "/api/manifests")
         if not isinstance(manifests, list):
@@ -783,7 +790,7 @@ class AsyncSmartRemoteClient:
         except (TimeoutError, aiohttp.ClientError) as err:
             raise SevenhugsConnectionError(f"Impossible d'accéder à l'URL d'assistant {setup_url}: {err}") from err
 
-        async def post_lua(payload_data: dict) -> tuple[int, dict]:
+        async def post_lua(payload_data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             nonlocal cookie_sid
             req_headers = {
                 "Content-Type": "application/json",
@@ -835,9 +842,9 @@ class AsyncSmartRemoteClient:
             raise SevenhugsConnectionError(f"Validation finale de l'assistant Webhooks échouée ({st_done})")
         return True
 
-    async def _async_load_devices_map(self) -> dict[tuple[str, str], dict]:
+    async def _async_load_devices_map(self) -> dict[tuple[str, str], dict[str, Any]]:
         """``DeviceInfo`` des appareils de la télécommande, par ``(package_id, device_id)``."""
-        devices_map: dict[tuple[str, str], dict] = {}
+        devices_map: dict[tuple[str, str], dict[str, Any]] = {}
         try:
             devices_raw = await self.async_request("GET", "/api/devices")
             if isinstance(devices_raw, list):
@@ -853,9 +860,9 @@ class AsyncSmartRemoteClient:
             _LOGGER.debug("Impossible de charger /api/devices: %s", err)
         return devices_map
 
-    async def _async_load_groups_map(self) -> dict[str, dict]:
+    async def _async_load_groups_map(self) -> dict[str, dict[str, Any]]:
         """``ComponentsGroup`` de la télécommande, par identifiant de groupe."""
-        groups_map: dict[str, dict] = {}
+        groups_map: dict[str, dict[str, Any]] = {}
         try:
             groups_raw = await self.async_request("GET", "/api/components-groups")
             if isinstance(groups_raw, list):
@@ -874,7 +881,7 @@ class AsyncSmartRemoteClient:
         complet avec le nouveau nom, par ``PUT /api/devices`` (ou ``PUT /api/components-groups``).
         """
         devices_map = await self._async_load_devices_map()
-        groups_map: dict[str, dict] | None = None
+        groups_map: dict[str, dict[str, Any]] | None = None
         for item_id, name in renames.items():
             pkg_id, _, dev_id = item_id.partition(":")
             try:
@@ -946,11 +953,11 @@ class AsyncSmartRemoteClient:
 
     async def async_update_carousel_order(
         self,
-        ordered_items: list[str | dict] | None = None,
+        ordered_items: list[str | dict[str, Any]] | None = None,
         *,
         webhook_screen_name: str | None = None,
         pin_ha_first: bool = False,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Met à jour l'ordre, le nom et la visibilité du carrousel via PATCH /api/settings."""
         settings = await self.async_request("GET", "/api/settings")
         current_carousel = (
@@ -980,7 +987,7 @@ class AsyncSmartRemoteClient:
             await self._async_patch_carousel_order(settings, new_carousel)
         return new_carousel
 
-    async def _async_patch_carousel_order(self, settings: Any, carousel: list[dict]) -> None:
+    async def _async_patch_carousel_order(self, settings: Any, carousel: list[dict[str, Any]]) -> None:
         """Envoie le nouvel ordre du carrousel.
 
         La télécommande refuse toute modification des réglages qui ne rappelle pas l'identifiant de
@@ -991,12 +998,12 @@ class AsyncSmartRemoteClient:
             payload = {"config_id": settings["config_id"], **payload}
         await self.async_request("PATCH", "/api/settings", payload)
 
-    async def async_get_custom_widgets(self) -> list[dict]:
+    async def async_get_custom_widgets(self) -> list[dict[str, Any]]:
         """Récupère le catalogue des modèles de widgets disponibles (GET /api/custom/widgets)."""
         res = await self.async_request("GET", "/api/custom/widgets")
         return res if isinstance(res, list) else []
 
-    async def async_get_custom_ui(self, component_id: str) -> dict:
+    async def async_get_custom_ui(self, component_id: str) -> dict[str, Any]:
         """Récupère la grille Custom UI d'un appareil (GET /api/custom/{package_id}:{device_id})."""
         pkg_id, dev_id = validate_component_id(component_id)
         res = await self.async_request("GET", f"/api/custom/{pkg_id}:{dev_id}")
@@ -1006,13 +1013,13 @@ class AsyncSmartRemoteClient:
             )
         return res
 
-    async def async_get_device_commands(self, component_id: str) -> list[dict]:
+    async def async_get_device_commands(self, component_id: str) -> list[dict[str, Any]]:
         """Récupère les commandes assignables d'un appareil (GET /api/custom/{package_id}:{device_id}/commands)."""
         pkg_id, dev_id = validate_component_id(component_id)
         res = await self.async_request("GET", f"/api/custom/{pkg_id}:{dev_id}/commands")
         return res if isinstance(res, list) else []
 
-    async def async_set_custom_ui(self, component_id: str, custom_device_payload: dict) -> dict:
+    async def async_set_custom_ui(self, component_id: str, custom_device_payload: dict[str, Any]) -> dict[str, Any]:
         """Met à jour la grille Custom UI 6x12 d'un appareil (PUT /api/custom/{package_id}:{device_id})."""
         pkg_id, dev_id = validate_component_id(component_id)
         if not isinstance(custom_device_payload, dict):
@@ -1022,7 +1029,7 @@ class AsyncSmartRemoteClient:
         )
         return res if isinstance(res, dict) else {"status": "ok"}
 
-    async def async_restore_custom_ui(self, component_id: str) -> dict:
+    async def async_restore_custom_ui(self, component_id: str) -> dict[str, Any]:
         """Restaure la grille Custom UI par défaut d'un appareil (PUT /api/custom/restore)."""
         pkg_id, dev_id = validate_component_id(component_id)
         payload = {"package_id": pkg_id, "device_id": dev_id}

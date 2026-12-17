@@ -432,9 +432,9 @@ class TestAdversarialZeroconf(UnittestAssertions):
             type="_smart_remote._tcp.local.",
             name="Smart Remote BadUTF8",
             properties={
-                b"sn": b"\xff\xfe\x80\x00sn_corrupted",
-                b"id": b"\x80\x81id_bad",
-                b"fw": b"\xc3\x28bad_continuation",
+                "sn": b"\xff\xfe\x80\x00sn_corrupted",
+                "id": b"\x80\x81id_bad",
+                "fw": b"\xc3\x28bad_continuation",
             },
         )
 
@@ -456,8 +456,8 @@ class TestAdversarialZeroconf(UnittestAssertions):
             type="_smart_remote._tcp.local.",
             name="Smart Remote NullBytes",
             properties={
-                b"sn": b"sn\x00with\x00nulls",
-                b"id": b"id\x005726",
+                "sn": b"sn\x00with\x00nulls",
+                "id": b"id\x005726",
             },
         )
 
