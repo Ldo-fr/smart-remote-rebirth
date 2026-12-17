@@ -38,8 +38,8 @@ import ssl
 import struct
 import sys
 import tempfile
-import uuid
 from typing import Any
+import uuid
 
 # Ensure repository root and optional .pylib are importable
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -227,7 +227,7 @@ def _build_self_signed_ssl_context(common_name: str = "*.sevenhugs.com") -> ssl.
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     cert = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -352,6 +352,29 @@ async def run_mqtt_sniffer(host: str, port: int, tls_port: int | None) -> None:
 # ============================================================================
 
 
+def _import_integration_client() -> tuple[type, type]:
+    """Importe le client de l'intégration sans Home Assistant.
+
+    Le ``__init__.py`` du paquet importe Home Assistant : on déclare le paquet sans l'exécuter,
+    puis on charge ``client.py``, qui ne dépend que d'aiohttp et de cryptography.
+    """
+    import types
+
+    packages = {
+        "custom_components": os.path.join(_REPO_ROOT, "custom_components"),
+        "custom_components.smart_remote_rebirth": os.path.join(_REPO_ROOT, "custom_components", "smart_remote_rebirth"),
+    }
+    for name, path in packages.items():
+        if name not in sys.modules:
+            module = types.ModuleType(name)
+            module.__path__ = [path]
+            sys.modules[name] = module
+
+    from custom_components.smart_remote_rebirth.client import AsyncSmartRemoteClient, SmartRemoteError
+
+    return AsyncSmartRemoteClient, SmartRemoteError
+
+
 async def run_remote_diagnostic(args: argparse.Namespace) -> int:
     """Probe, pair/verify, and audit a Smart Remote SR1A unit."""
     try:
@@ -360,10 +383,7 @@ async def run_remote_diagnostic(args: argparse.Namespace) -> int:
         print("ERROR: aiohttp is required for --ip remote diagnostics (pip install aiohttp).", file=sys.stderr)
         return 1
 
-    from custom_components.smart_remote_rebirth.client import (
-        AsyncSmartRemoteClient,
-        SmartRemoteError,
-    )
+    AsyncSmartRemoteClient, SmartRemoteError = _import_integration_client()
 
     target = f"{args.ip}:{args.port}" if args.port != 80 else args.ip
     keys_path = args.keys
@@ -390,7 +410,7 @@ async def run_remote_diagnostic(args: argparse.Namespace) -> int:
             print(f"  Probe error: {err}")
 
         # 2. Unencrypted Lua setup check (tests whether setup.lua works without /api/config)
-        print(f"\n=== 2. Testing unencrypted Lua setup endpoint ===")
+        print("\n=== 2. Testing unencrypted Lua setup endpoint ===")
         try:
             async with session.get(
                 f"http://{target}/api/devices/sevenhugs.control.webhooks/setup",

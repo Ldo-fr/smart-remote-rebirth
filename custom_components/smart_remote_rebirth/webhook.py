@@ -7,7 +7,6 @@ l'émission d'événements sur le bus système et le réveil optimiste du coordi
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 import inspect
 import logging
@@ -33,6 +32,7 @@ from .const import (
     WEBHOOK_ID_PREFIX,
 )
 from .entry_updates import async_update_entry_without_reload
+from .runtime import get_runtime_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -209,11 +209,9 @@ def async_get_webhook_id(entry_or_id: ConfigEntry | str) -> str:
         if entry_or_id.startswith(WEBHOOK_ID_PREFIX):
             return entry_or_id
         return f"{WEBHOOK_ID_PREFIX}{entry_or_id}"
-    data = getattr(entry_or_id, "data", None)
-    if isinstance(data, Mapping):
-        stored = data.get(CONF_WEBHOOK_ID)
-        if isinstance(stored, str) and stored.startswith(WEBHOOK_ID_PREFIX):
-            return stored
+    stored = entry_or_id.data.get(CONF_WEBHOOK_ID)
+    if isinstance(stored, str) and stored.startswith(WEBHOOK_ID_PREFIX):
+        return stored
     return f"{WEBHOOK_ID_PREFIX}{entry_or_id.entry_id}"
 
 
@@ -222,10 +220,9 @@ def async_get_legacy_webhook_id(entry: ConfigEntry) -> str:
     return f"{WEBHOOK_ID_PREFIX}{entry.entry_id}"
 
 
-def _is_legacy_webhook_pending(entry: Any) -> bool:
+def _is_legacy_webhook_pending(entry: ConfigEntry) -> bool:
     """Indique si l'ancien webhook doit rester actif pendant la transition vers l'URL secrète."""
-    data = getattr(entry, "data", None)
-    return isinstance(data, Mapping) and data.get(CONF_LEGACY_WEBHOOK_PENDING) is True
+    return entry.data.get(CONF_LEGACY_WEBHOOK_PENDING) is True
 
 
 def _entry_id_from_webhook_id(webhook_id: str) -> str:
@@ -271,11 +268,7 @@ def async_register_webhook(hass: HomeAssistant, entry: ConfigEntry) -> str:
         except Exception:
             pass
 
-    title = getattr(entry, "title", None) or (
-        entry.data.get(CONF_SERIAL_NUMBER, entry.entry_id)
-        if hasattr(entry, "data") and isinstance(entry.data, Mapping)
-        else entry.entry_id
-    )
+    title = entry.title or entry.data.get(CONF_SERIAL_NUMBER, entry.entry_id)
     webhook_name = f"Sevenhugs Smart Remote ({title})"
     webhook.async_register(
         hass=hass,
@@ -305,12 +298,9 @@ def async_register_webhook(hass: HomeAssistant, entry: ConfigEntry) -> str:
         )
 
     # Mémorisation optionnelle dans runtime_data si déjà initialisé
-    runtime_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    runtime_data = get_runtime_data(hass, entry.entry_id)
     if runtime_data is not None:
-        if isinstance(runtime_data, dict):
-            runtime_data["webhook_id"] = webhook_id
-        if hasattr(runtime_data, "webhook_id"):
-            runtime_data.webhook_id = webhook_id
+        runtime_data.webhook_id = webhook_id
 
     _LOGGER.info(
         "Webhook local Sevenhugs enregistré avec succès (id=%s, local_only=True)",
@@ -484,11 +474,9 @@ async def async_handle_webhook(
     coordinator = None
     entry = None
 
-    runtime_data = hass.data.get(DOMAIN, {}).get(entry_id)
+    runtime_data = get_runtime_data(hass, entry_id)
     if runtime_data is not None:
-        coordinator = getattr(runtime_data, "coordinator", None) or (
-            runtime_data.get("coordinator") if isinstance(runtime_data, dict) else None
-        )
+        coordinator = runtime_data.coordinator
         if coordinator is not None:
             for attr_name in ("entry", "config_entry"):
                 cand = getattr(coordinator, attr_name, None)
@@ -498,20 +486,16 @@ async def async_handle_webhook(
                 ):
                     entry = cand
                     break
-        client = getattr(runtime_data, "client", None) or (
-            runtime_data.get("client") if isinstance(runtime_data, dict) else None
-        )
+        client = runtime_data.client
         if client and hasattr(client, "keys") and isinstance(client.keys, dict):
             remote_id = client.keys.get(CONF_REMOTE_ID, "")
             serial_number = client.keys.get(CONF_SERIAL_NUMBER, "")
 
-    if hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_get_entry"):
-        resolved_entry = hass.config_entries.async_get_entry(entry_id)
-        if resolved_entry is not None:
-            entry = resolved_entry
-            if hasattr(entry, "data") and isinstance(entry.data, Mapping):
-                remote_id = remote_id or entry.data.get(CONF_REMOTE_ID, "")
-                serial_number = serial_number or entry.data.get(CONF_SERIAL_NUMBER, "")
+    resolved_entry = hass.config_entries.async_get_entry(entry_id)
+    if resolved_entry is not None:
+        entry = resolved_entry
+        remote_id = remote_id or entry.data.get(CONF_REMOTE_ID, "")
+        serial_number = serial_number or entry.data.get(CONF_SERIAL_NUMBER, "")
 
     # Validation de cohérence domaine/entity_id et contrôle de la liste d'entités configurées.
     # Refus par défaut : sans entité explicitement exposée, aucune action n'est autorisée
@@ -615,26 +599,13 @@ async def async_handle_webhook(
         event_data["entity_id"] = entity_id
     event_data.setdefault("payload", dict(raw_payload))
 
-    if hasattr(hass, "bus") and hasattr(hass.bus, "async_fire"):
-        try:
-            hass.bus.async_fire(EVENT_BUTTON_PRESSED, event_data)
-            _LOGGER.debug(
-                "Événement %s émis pour le webhook %s: %s",
-                EVENT_BUTTON_PRESSED,
-                webhook_id,
-                event_data,
-            )
-        except Exception as err:
-            _LOGGER.warning("Échec de l'émission d'événement sur le bus: %s", err)
+    hass.bus.async_fire(EVENT_BUTTON_PRESSED, event_data)
+    _LOGGER.debug("Événement %s émis pour le webhook %s: %s", EVENT_BUTTON_PRESSED, webhook_id, event_data)
 
     # 7. Réveil optimiste du coordinateur de données (sans bloquer la réponse HTTP)
     if coordinator is not None and hasattr(coordinator, "async_handle_wake_up"):
         try:
-            wake_coro = coordinator.async_handle_wake_up("webhook")
-            if hasattr(hass, "async_create_task"):
-                hass.async_create_task(wake_coro)
-            else:
-                asyncio.create_task(wake_coro)
+            hass.async_create_task(coordinator.async_handle_wake_up("webhook"))
         except Exception as err:
             _LOGGER.debug("Notification de réveil au coordinateur ignorée: %s", err)
 

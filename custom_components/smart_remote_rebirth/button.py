@@ -20,7 +20,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .client import SmartRemoteAuthError, SmartRemoteConnectionError
-from .const import DOMAIN
 from .coordinator import SmartRemoteDataUpdateCoordinator
 from .entity import SmartRemoteBaseEntity
 
@@ -39,37 +38,6 @@ _COMMUNICATION_ERRORS = (
 )
 
 
-def _resolve_coordinator(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-) -> SmartRemoteDataUpdateCoordinator | None:
-    """Extrait de manière sécurisée l'instance du coordinateur."""
-    # 1. Vérification dans entry.runtime_data (HA 2024+)
-    runtime_data = getattr(entry, "runtime_data", None)
-    if runtime_data is not None:
-        if isinstance(runtime_data, SmartRemoteDataUpdateCoordinator):
-            return runtime_data
-        coord = getattr(runtime_data, "coordinator", None)
-        if coord is not None:
-            return coord
-        if isinstance(runtime_data, dict) and "coordinator" in runtime_data and runtime_data["coordinator"] is not None:
-            return runtime_data["coordinator"]
-
-    # 2. Vérification dans hass.data[DOMAIN][entry.entry_id] (compatibilité standard)
-    domain_data = getattr(hass, "data", {}).get(DOMAIN, {}) if hasattr(hass, "data") and isinstance(hass.data, dict) else {}
-    if isinstance(domain_data, dict) and entry.entry_id in domain_data:
-        stored_data = domain_data[entry.entry_id]
-        if isinstance(stored_data, SmartRemoteDataUpdateCoordinator):
-            return stored_data
-        coord = getattr(stored_data, "coordinator", None)
-        if coord is not None:
-            return coord
-        if isinstance(stored_data, dict) and "coordinator" in stored_data and stored_data["coordinator"] is not None:
-            return stored_data["coordinator"]
-
-    return None
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -77,17 +45,9 @@ async def async_setup_entry(
 ) -> None:
     """Initialise la plateforme button à partir d'une ConfigEntry.
 
-    Récupère le coordinateur via double stockage (entry.runtime_data ou hass.data)
-    et enregistre l'ensemble des boutons de diagnostic.
+    Enregistre l'ensemble des boutons de diagnostic.
     """
-    coordinator: SmartRemoteDataUpdateCoordinator | None = _resolve_coordinator(hass, entry)
-
-    if coordinator is None:
-        _LOGGER.error(
-            "Impossible d'initialiser la plateforme button pour %s : coordinateur Smart Remote introuvable",
-            entry.title or entry.entry_id,
-        )
-        return
+    coordinator = entry.runtime_data.coordinator
 
     entities: list[ButtonEntity] = [
         SmartRemoteForceSyncButton(coordinator, entry),

@@ -148,7 +148,7 @@ def run_pair_and_verify(target_ip: str, keys_file: str = DEFAULT_KEYS_FILE):
     }
     _save_keys_securely(keys_file, init_keys)
 
-    print(f"\n[*] Identité du contrôleur générée :")
+    print("\n[*] Identité du contrôleur générée :")
     print(f"    - Controller UUID : {controller_id}")
     print(f"    - Ed25519 PK      : {client_pk.hex()}")
 

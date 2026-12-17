@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import contextlib
 import logging
 from typing import Any
 
-import aiohttp
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
@@ -44,7 +44,6 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_WEBHOOK_SCREEN_NAME,
     DOMAIN,
-    PLATFORMS,
     WEBHOOK_ID_PREFIX,
 )
 from .coordinator import (
@@ -52,8 +51,9 @@ from .coordinator import (
     SmartRemoteCoordinator,
     SmartRemoteDataUpdateCoordinator,
 )
-from .entry_updates import OPTIONS_AT_SETUP, REMOVE, async_clear_one_shot_options, should_skip_reload
+from .entry_updates import REMOVE, async_clear_one_shot_options, should_skip_reload
 from .lua_injector import SevenhugsLuaInjector, SmartRemoteLuaInjector
+from .runtime import SmartRemoteData
 from .services import async_setup_services
 from .webhook import (
     async_build_secret_webhook_id,
@@ -66,13 +66,15 @@ _LOGGER = logging.getLogger(__name__)
 # Configuration uniquement via l'interface (ConfigEntry) : pas de configuration YAML
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
+# Plateformes de l'intégration (FR-3 : binary_sensor et button uniquement)
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.BUTTON]
+
 __all__ = [
     "DOMAIN",
     "PLATFORMS",
     "AsyncSmartRemoteClient",
     "SevenhugsAuthError",
     "SevenhugsConnectionError",
-    "SevenhugsData",
     "SevenhugsDataUpdateCoordinator",
     "SevenhugsError",
     "SevenhugsLuaInjector",
@@ -88,66 +90,6 @@ __all__ = [
     "async_unload_entry",
     "update_listener",
 ]
-
-
-class SmartRemoteData(dict):
-    """Conteneur des données d'exécution de la télécommande.
-
-    Garantit la compatibilité ascendante et descendante totale (Phases 1, 2, 3 et 4) :
-    - Accès attribut direct : runtime_data.client, runtime_data.session, runtime_data.coordinator,
-      runtime_data.webhook_id, runtime_data.injector
-    - Accès dictionnaire : runtime_data["client"], runtime_data["session"], runtime_data["coordinator"],
-      runtime_data["webhook_id"], runtime_data["injector"]
-    - Délégation transparente d'attributs proxy vers client (ex. runtime_data.host)
-    - Synchronisation bidirectionnelle automatique entre dictionnaire et attributs
-    """
-
-    def __init__(
-        self,
-        client: AsyncSmartRemoteClient,
-        session: aiohttp.ClientSession,
-        coordinator: Any | None = None,
-        webhook_id: str | None = None,
-        injector: Any | None = None,
-    ) -> None:
-        super().__init__({
-            "client": client,
-            "session": session,
-            "coordinator": coordinator,
-            "webhook_id": webhook_id,
-            "injector": injector,
-        })
-        self.client = client
-        self.session = session
-        self.coordinator = coordinator
-        self.webhook_id = webhook_id
-        self.injector = injector
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        super().__setitem__(key, value)
-        if key in ("client", "session", "coordinator", "webhook_id", "injector"):
-            super().__setattr__(key, value)
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        super().__setattr__(name, value)
-        if name in ("client", "session", "coordinator", "webhook_id", "injector"):
-            super().__setitem__(name, value)
-
-    def __getattr__(self, name: str) -> Any:
-        try:
-            return self[name]
-        except KeyError:
-            pass
-
-        client = getattr(self, "client", None)
-        if client is not None:
-            return getattr(client, name)
-
-        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
-
-
-# Alias rétro-compatible
-SevenhugsData = SmartRemoteData
 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
@@ -201,37 +143,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # re-provisionnés par une synchronisation forcée plus bas, même si auto_sync_webhooks est désactivé,
         # et à chaque démarrage tant que la transition n'est pas close (télécommande en veille).
         webhook_id_migrated = _async_ensure_secret_webhook_id(hass, entry)
-        entry_data = getattr(entry, "data", None)
-        legacy_webhook_pending = isinstance(entry_data, Mapping) and entry_data.get(CONF_LEGACY_WEBHOOK_PENDING) is True
+        legacy_webhook_pending = entry.data.get(CONF_LEGACY_WEBHOOK_PENDING) is True
 
         # Enregistrement du webhook local sécurisé (Phase 4 / Requirement R1)
         webhook_id = async_register_webhook(hass, entry)
         runtime_data.webhook_id = webhook_id
-        runtime_data["webhook_id"] = webhook_id
 
         await coordinator.async_config_entry_first_refresh()
-        if not getattr(coordinator, "last_update_success", True):
-            exc = getattr(coordinator, "last_exception", None)
-            if isinstance(exc, ConfigEntryAuthFailed):
-                raise exc
-            raise ConfigEntryNotReady(f"Initial refresh failed: {exc}")
 
         # Écouteur de rechargement lors de la modification des options
-        setup_options = getattr(entry, "options", None)
-        runtime_data[OPTIONS_AT_SETUP] = dict(setup_options) if isinstance(setup_options, Mapping) else {}
-        if hasattr(entry, "add_update_listener") and hasattr(entry, "async_on_unload"):
-            entry.async_on_unload(entry.add_update_listener(update_listener))
+        runtime_data.options_at_setup = dict(entry.options)
+        entry.async_on_unload(entry.add_update_listener(update_listener))
 
-        # Forward entry setups vers PLATFORMS (sensor, binary_sensor, button)
-        if PLATFORMS and hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_forward_entry_setups"):
-            await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
         # Synchronisation en arrière-plan non-bloquante des entités vers la télécommande (Phase 4 / R2, R3, R4)
-        raw_options = getattr(entry, "options", None)
-        options = dict(raw_options) if isinstance(raw_options, Mapping) else {}
+        options = dict(entry.options)
         delete_devices = options.get(CONF_DELETE_DEVICES)
         if isinstance(delete_devices, (list, tuple, set)) and delete_devices:
-            coord_data = getattr(coordinator, "data", None)
+            coord_data = coordinator.data
             raw_settings = coord_data.get("raw_settings", {}) if isinstance(coord_data, Mapping) else {}
             carousel = raw_settings.get("carousel_order", []) if isinstance(raw_settings, Mapping) else []
             if isinstance(carousel, list) and carousel:
@@ -254,8 +184,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     )
                     await client.async_delete_remote_items(pending_deletes)
                     deletes_done = True
-                    if hasattr(coordinator, "async_request_refresh"):
-                        await coordinator.async_request_refresh()
+                    await coordinator.async_request_refresh()
                 except Exception as del_err:
                     # La demande reste enregistrée : nouvelle tentative au prochain démarrage
                     _LOGGER.warning("Erreur lors de la suppression d'appareils sur la télécommande: %s", del_err)
@@ -277,8 +206,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     webhook_screen_name=str(wh_name) if isinstance(wh_name, str) else DEFAULT_WEBHOOK_SCREEN_NAME,
                     pin_ha_first=bool(pin_first) if isinstance(pin_first, bool) else DEFAULT_PIN_HA_FIRST,
                 )
-                if hasattr(coordinator, "async_request_refresh"):
-                    await coordinator.async_request_refresh()
+                await coordinator.async_request_refresh()
             except Exception as car_err:
                 _LOGGER.warning("Erreur lors de la mise à jour de l'ordre du carrousel: %s", car_err)
 
@@ -289,11 +217,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 trigger_resync,
                 auto_sync,
             )
-            if hasattr(hass, "async_create_task"):
-                sync_task = hass.async_create_task(injector.async_sync_entities())
-            else:
-                sync_task = asyncio.create_task(injector.async_sync_entities())
-            runtime_data["_sync_task"] = sync_task
+            runtime_data.sync_task = hass.async_create_task(injector.async_sync_entities())
 
     except Exception:
         await async_unload_entry(hass, entry)
@@ -308,9 +232,7 @@ def _async_ensure_secret_webhook_id(hass: HomeAssistant, entry: ConfigEntry) -> 
     Retourne True si un nouvel identifiant a été attribué (les boutons de la télécommande
     doivent alors être re-provisionnés avec la nouvelle URL).
     """
-    data = getattr(entry, "data", None)
-    if not isinstance(data, Mapping):
-        return False
+    data = entry.data
     current = data.get(CONF_WEBHOOK_ID)
     if isinstance(current, str) and current.startswith(WEBHOOK_ID_PREFIX):
         return False
@@ -320,11 +242,7 @@ def _async_ensure_secret_webhook_id(hass: HomeAssistant, entry: ConfigEntry) -> 
     # l'ancienne URL, qui reste servie jusqu'au re-provisionnement. Clé à None = nouvel appairage.
     if CONF_WEBHOOK_ID not in data:
         new_data[CONF_LEGACY_WEBHOOK_PENDING] = True
-    config_entries = getattr(hass, "config_entries", None)
-    if config_entries is not None and hasattr(config_entries, "async_update_entry"):
-        config_entries.async_update_entry(entry, data=new_data)
-    else:
-        entry.data = new_data
+    hass.config_entries.async_update_entry(entry, data=new_data)
     _LOGGER.info(
         "Identifiant de webhook secret généré pour %s ; les boutons de la télécommande seront re-provisionnés",
         entry.entry_id,
@@ -338,42 +256,24 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_unregister_webhook(hass, entry)
 
     # 2. Déchargement ordonné des plateformes
-    unload_ok = True
-    if PLATFORMS and hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_unload_platforms"):
-        unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-
-    if not unload_ok:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
 
-    # 3. Récupération et nettoyage des descripteurs de connexion et sessions TCP
-    data = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-    if not data:
-        data = getattr(entry, "runtime_data", None)
+    # 3. Arrêt des tâches en cours, fermeture du client et libération de la session HTTP
+    data: SmartRemoteData | None = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    if data is not None:
+        await data.coordinator.async_cancel_pending_resync()
 
-    if data:
-        coordinator = getattr(data, "coordinator", data.get("coordinator") if isinstance(data, dict) else None)
-        if coordinator is not None and hasattr(coordinator, "async_cancel_pending_resync"):
-            cancel_res = coordinator.async_cancel_pending_resync()
-            if asyncio.iscoroutine(cancel_res):
-                await cancel_res
+        if data.sync_task is not None and not data.sync_task.done():
+            data.sync_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await data.sync_task
 
-        sync_task = data.get("_sync_task") if isinstance(data, dict) else getattr(data, "_sync_task", None)
-        if sync_task is not None and hasattr(sync_task, "done") and not sync_task.done():
-            sync_task.cancel()
-            try:
-                await sync_task
-            except (asyncio.CancelledError, Exception):
-                pass
-
-        client = getattr(data, "client", data.get("client") if isinstance(data, dict) else data)
-        if client and hasattr(client, "close"):
-            await client.close()
+        await data.client.close()
 
         # Une session créée par Home Assistant ne se ferme pas (close() est neutralisé et signalé
         # comme un mauvais usage) : on la détache de son connecteur partagé.
-        session = getattr(data, "session", data.get("session") if isinstance(data, dict) else None)
-        if session is not None and hasattr(session, "detach"):
-            session.detach()
+        data.session.detach()
 
     # 4. Réinitialisation explicite de runtime_data
     entry.runtime_data = None
@@ -394,20 +294,4 @@ async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if should_skip_reload(hass, entry):
         return
 
-    if hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_reload"):
-        await hass.config_entries.async_reload(entry.entry_id)
-        return
-
-    # Repli de secours sans reload : déclenchement direct de la synchronisation si disponible
-    data_map = getattr(hass, "data", None)
-    if isinstance(data_map, dict):
-        runtime_data = data_map.get(DOMAIN, {}).get(entry.entry_id)
-        if runtime_data:
-            injector = getattr(runtime_data, "injector", None) or (
-                runtime_data.get("injector") if isinstance(runtime_data, dict) else None
-            )
-            if injector and hasattr(injector, "async_sync_entities"):
-                if hasattr(hass, "async_create_task"):
-                    hass.async_create_task(injector.async_sync_entities())
-                else:
-                    asyncio.create_task(injector.async_sync_entities())
+    await hass.config_entries.async_reload(entry.entry_id)

@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_NAME,
     DOMAIN,
 )
+from .runtime import get_runtime_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,12 +64,12 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Intervalle nominal de 60s configurable via options
         polling_interval = entry.options.get(
             CONF_POLLING_INTERVAL,
-            getattr(entry, "data", {}).get(CONF_POLLING_INTERVAL, DEFAULT_COORDINATOR_UPDATE_INTERVAL),
+            entry.data.get(CONF_POLLING_INTERVAL, DEFAULT_COORDINATOR_UPDATE_INTERVAL),
         )
         if not isinstance(polling_interval, (int, float)) or polling_interval <= 0:
             polling_interval = DEFAULT_COORDINATOR_UPDATE_INTERVAL
 
-        unique_id = entry.unique_id or getattr(entry, "data", {}).get(CONF_SERIAL_NUMBER, entry.entry_id)
+        unique_id = entry.unique_id or entry.data.get(CONF_SERIAL_NUMBER, entry.entry_id)
 
         super().__init__(
             hass,
@@ -200,14 +201,8 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _get_injector(self) -> Any | None:
         """Retourne l'injecteur Lua de cette ConfigEntry, s'il est initialisé."""
-        domain_data = getattr(self.hass, "data", {}).get(DOMAIN, {})
-        runtime_data = domain_data.get(self.entry.entry_id) if isinstance(domain_data, dict) else None
-        if runtime_data is None:
-            return None
-        injector = getattr(runtime_data, "injector", None)
-        if injector is None and isinstance(runtime_data, dict):
-            injector = runtime_data.get("injector")
-        return injector
+        runtime_data = get_runtime_data(self.hass, self.entry.entry_id)
+        return runtime_data.injector if runtime_data is not None else None
 
     @property
     def resync_pending(self) -> bool:

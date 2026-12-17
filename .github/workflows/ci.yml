@@ -30,8 +30,8 @@ jobs:
       - name: Run Ruff Linter
         uses: astral-sh/ruff-action@v3
         with:
+          # Tout le dépôt : intégration, tests et outils CLI
           args: "check"
-          src: "custom_components/smart_remote_rebirth"
 
   test:
     name: Run Tests on real Home Assistant

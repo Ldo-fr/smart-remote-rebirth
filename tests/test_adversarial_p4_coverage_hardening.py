@@ -42,7 +42,7 @@ import asyncio
 from collections.abc import AsyncIterator
 import json
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
@@ -52,12 +52,9 @@ import voluptuous as vol
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    AsyncSmartRemoteClient,
     SevenhugsAuthError,
     SevenhugsConnectionError,
-    SevenhugsData,
     SevenhugsLuaInjector,
-    update_listener,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
@@ -75,6 +72,7 @@ from custom_components.smart_remote_rebirth.const import (
 from custom_components.smart_remote_rebirth.lua_injector import (
     _AwaitableList,
 )
+from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from custom_components.smart_remote_rebirth.webhook import (
     async_get_webhook_id,
     async_handle_webhook,
@@ -86,7 +84,6 @@ from custom_components.smart_remote_rebirth.webhook import (
     validate_webhook_payload,
 )
 from tests.conftest import new_config_flow, new_options_flow
-from tests.mock_remote import MockSmartRemoteServer
 from tests.unittest_compat import UnittestAssertions
 
 
@@ -296,9 +293,9 @@ class TestAdversarialWebhookCoverage(UnittestAssertions):
         mock_coordinator = MagicMock()
         mock_coordinator.async_handle_wake_up = AsyncMock()
 
-        self.hass.data.setdefault(DOMAIN, {})[self.entry_id] = {
-            "coordinator": mock_coordinator,
-        }
+        self.hass.data.setdefault(DOMAIN, {})[self.entry_id] = SmartRemoteData(
+            client=MagicMock(), session=MagicMock(), coordinator=mock_coordinator, injector=MagicMock()
+        )
 
         fired_events = []
 
@@ -618,98 +615,3 @@ class TestAdversarialConfigFlowAndOptionsCoverage(UnittestAssertions):
         self.assertEqual(res["data"][CONF_POLLING_INTERVAL], 30)
 
 
-class TestAdversarialLifecycleAndDataContainer(UnittestAssertions):
-    """Adversarial stress tests for __init__.py, SevenhugsData container, and lifecycle."""
-
-    @pytest.fixture(autouse=True)
-    async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
-        """Vrai Home Assistant de pytest-homeassistant-custom-component (remplace asyncSetUp)."""
-        self.hass = hass
-        await async_process_ha_core_config(hass, {"internal_url": "http://127.0.0.1:8123"})
-        self.server = MockSmartRemoteServer()
-        await self.server.start()
-        self.entry = MockConfigEntry(
-            entry_id="adv_lifecycle_entry_1",
-            domain=DOMAIN,
-            title="Smart Remote (5726)",
-            data={
-                CONF_HOST: self.server.host,
-                CONF_PORT: self.server.port,
-                CONF_SERIAL_NUMBER: "SH-LIFE-001",
-                CONF_REMOTE_ID: "5726",
-            },
-            options={
-                CONF_AUTO_SYNC_WEBHOOKS: True,
-                CONF_TRIGGER_RESYNC: False,
-            },
-        )
-        yield
-        await self.server.stop()
-
-
-
-    async def test_sevenhugs_data_container_bidirectional_sync_and_proxy(self) -> None:
-        """Verify SevenhugsData supports dict access, attr access, proxying, and sync."""
-        mock_client = MagicMock(spec=AsyncSmartRemoteClient)
-        mock_client.host = "192.168.1.100"
-        mock_session = MagicMock()
-        mock_coordinator = MagicMock()
-        mock_injector = MagicMock()
-
-        data = SevenhugsData(
-            client=mock_client,
-            session=mock_session,
-            coordinator=mock_coordinator,
-            webhook_id="sevenhugs_test",
-            injector=mock_injector,
-        )
-
-        # Attribute access
-        self.assertIs(data.client, mock_client)
-        self.assertIs(data.session, mock_session)
-        self.assertIs(data.coordinator, mock_coordinator)
-        self.assertEqual(data.webhook_id, "sevenhugs_test")
-        self.assertIs(data.injector, mock_injector)
-
-        # Dict access
-        self.assertIs(data["client"], mock_client)
-        self.assertIs(data["session"], mock_session)
-        self.assertIs(data["coordinator"], mock_coordinator)
-        self.assertEqual(data["webhook_id"], "sevenhugs_test")
-        self.assertIs(data["injector"], mock_injector)
-
-        # Proxy attribute lookup to client
-        self.assertEqual(data.host, "192.168.1.100")
-
-        # Mutating dict updates attribute
-        new_client = MagicMock(spec=AsyncSmartRemoteClient)
-        data["client"] = new_client
-        self.assertIs(data.client, new_client)
-
-        # Mutating attribute updates dict
-        new_injector = MagicMock()
-        data.injector = new_injector
-        self.assertIs(data["injector"], new_injector)
-
-        # Non-existent attribute raises AttributeError
-        with self.assertRaises(AttributeError):
-            _ = data.completely_unknown_attribute
-
-
-    async def test_update_listener_fallback_without_reload(self) -> None:
-        """Verify update_listener calls injector.async_sync_entities when async_reload is absent."""
-        import types
-
-        mock_injector = MagicMock()
-        mock_injector.async_sync_entities = AsyncMock(return_value=True)
-
-        self.hass.data.setdefault(DOMAIN, {})[self.entry.entry_id] = {
-            "injector": mock_injector,
-        }
-
-        # Simulation of config_entries object without async_reload
-        stripped_config_entries = types.SimpleNamespace()
-        with patch.object(self.hass, "config_entries", stripped_config_entries):
-            await update_listener(self.hass, self.entry)
-            await asyncio.sleep(0.01)
-            mock_injector.async_sync_entities.assert_called_once()

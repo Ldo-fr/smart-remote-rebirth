@@ -18,7 +18,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
 from .coordinator import SmartRemoteDataUpdateCoordinator
 from .entity import SmartRemoteBaseEntity
 
@@ -29,47 +28,13 @@ _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 0
 
 
-def _get_coordinator(hass: HomeAssistant, entry: ConfigEntry) -> SmartRemoteDataUpdateCoordinator | None:
-    """Récupère le coordinateur depuis runtime_data ou hass.data de manière résiliente."""
-    # 1. Vérification dans entry.runtime_data (HA 2024+)
-    runtime_data = getattr(entry, "runtime_data", None)
-    if runtime_data is not None:
-        if isinstance(runtime_data, SmartRemoteDataUpdateCoordinator):
-            return runtime_data
-        coord = getattr(runtime_data, "coordinator", None)
-        if coord is not None:
-            return coord
-        if isinstance(runtime_data, dict) and "coordinator" in runtime_data and runtime_data["coordinator"] is not None:
-            return runtime_data["coordinator"]
-
-    # 2. Vérification dans hass.data[DOMAIN][entry.entry_id] (compatibilité standard)
-    domain_data = getattr(hass, "data", {}).get(DOMAIN, {}) if hasattr(hass, "data") and isinstance(hass.data, dict) else {}
-    if isinstance(domain_data, dict) and entry.entry_id in domain_data:
-        entry_data = domain_data[entry.entry_id]
-        if isinstance(entry_data, SmartRemoteDataUpdateCoordinator):
-            return entry_data
-        coord = getattr(entry_data, "coordinator", None)
-        if coord is not None:
-            return coord
-        if isinstance(entry_data, dict) and "coordinator" in entry_data and entry_data["coordinator"] is not None:
-            return entry_data["coordinator"]
-
-    return None
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Configure la plateforme binary_sensor pour Smart Remote Rebirth."""
-    coordinator = _get_coordinator(hass, entry)
-    if coordinator is None:
-        _LOGGER.error(
-            "Impossible d'initialiser la plateforme binary_sensor: coordinateur introuvable pour %s",
-            entry.entry_id,
-        )
-        return
+    coordinator = entry.runtime_data.coordinator
 
     entities: list[BinarySensorEntity] = [
         SmartRemoteConnectivityBinarySensor(coordinator, entry),

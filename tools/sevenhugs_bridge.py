@@ -88,7 +88,7 @@ class SmartRemoteClient:
     """Client HAP Pair-Verify + API REST chiffrée ChaCha20-Poly1305 + Moteur Lua setup.lua"""
 
     def __init__(self, keys_file=DEFAULT_KEYS_FILE, ip_override=None):
-        with open(keys_file, "r", encoding="utf-8") as f:
+        with open(keys_file, encoding="utf-8") as f:
             self.keys = json.load(f)
         self.keys_file = keys_file
         self.ip = ip_override or self.keys["ip"]

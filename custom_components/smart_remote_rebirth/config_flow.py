@@ -67,6 +67,7 @@ from .const import (
     TIMEOUT_CONNECT_CHECK,
 )
 from .custom_ui import build_custom_ui_payload
+from .runtime import get_runtime_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -549,27 +550,17 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         comp_id = self._menu_device_map.get(idx, "")
         self._selected_custom_device = comp_id
         entry = self._entry
-        raw_opts = getattr(entry, "options", None) if entry is not None else None
-        self._pending_options = dict(raw_opts) if isinstance(raw_opts, Mapping) else {}
+        self._pending_options = dict(entry.options) if entry is not None else {}
         return await self.async_step_custom_ui(user_input)
 
     def _get_runtime_client_and_carousel(self) -> tuple[AsyncSmartRemoteClient | None, list[dict[str, Any]]]:
         """Récupère le client actif et la liste carousel_order en cache du coordinateur."""
-        hass = getattr(self, "hass", None)
         entry = self._entry
-        if not hass or not entry or not hasattr(hass, "data") or not isinstance(hass.data, Mapping):
+        runtime_data = get_runtime_data(self.hass, entry.entry_id) if entry is not None else None
+        if runtime_data is None:
             return None, []
-        domain_data = hass.data.get(DOMAIN, {})
-        runtime_data = domain_data.get(entry.entry_id) if isinstance(domain_data, Mapping) else None
-        if not runtime_data:
-            return None, []
-        client = getattr(runtime_data, "client", None) or (
-            runtime_data.get("client") if isinstance(runtime_data, Mapping) else None
-        )
-        coordinator = getattr(runtime_data, "coordinator", None) or (
-            runtime_data.get("coordinator") if isinstance(runtime_data, Mapping) else None
-        )
-        coord_data = getattr(coordinator, "data", None) if coordinator else None
+        client = runtime_data.client
+        coord_data = runtime_data.coordinator.data
         raw_settings = coord_data.get("raw_settings", {}) if isinstance(coord_data, Mapping) else {}
         carousel = raw_settings.get("carousel_order", []) if isinstance(raw_settings, Mapping) else []
         return client, (list(carousel) if isinstance(carousel, list) else [])
@@ -586,20 +577,12 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
 
     def _get_remote_carousel_options(self, exclude_webhooks: bool = False) -> list[dict[str, str]]:
         """Extrait la liste des appareils/groupes présents dans le carrousel de la télécommande."""
-        hass = getattr(self, "hass", None)
         entry = self._entry
-        if not hass or not entry or not hasattr(hass, "data") or not isinstance(hass.data, Mapping):
+        runtime_data = get_runtime_data(self.hass, entry.entry_id) if entry is not None else None
+        if runtime_data is None:
             return []
 
-        domain_data = hass.data.get(DOMAIN, {})
-        runtime_data = domain_data.get(entry.entry_id) if isinstance(domain_data, Mapping) else None
-        if not runtime_data:
-            return []
-
-        coordinator = getattr(runtime_data, "coordinator", None) or (
-            runtime_data.get("coordinator") if isinstance(runtime_data, Mapping) else None
-        )
-        coord_data = getattr(coordinator, "data", None) if coordinator else None
+        coord_data = runtime_data.coordinator.data
         if not isinstance(coord_data, Mapping):
             return []
 
@@ -694,8 +677,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
             for opt in self._get_remote_carousel_options(exclude_webhooks=True)
             if not opt["value"].startswith("sevenhugs.control.webhooks:")
         ]
-        hass_cfg = getattr(getattr(self, "hass", None), "config", None)
-        lang = str(getattr(hass_cfg, "language", "fr") or "fr").lower()
+        lang = str(self.hass.config.language or "fr").lower()
         is_fr = lang.startswith("fr")
 
         menu_options: dict[str, str] = {
@@ -777,8 +759,7 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
     async def _async_render_carousel_form(self, step_id: str = "carousel") -> FlowResult:
         """Construit et retourne le formulaire des entités HA, du carrousel et des paramètres avancés."""
         entry = self._entry
-        raw_opts = getattr(entry, "options", None) if entry is not None else None
-        options = dict(raw_opts) if isinstance(raw_opts, Mapping) else {}
+        options = dict(entry.options) if entry is not None else {}
 
         raw_entities = options.get(CONF_ENTITIES, DEFAULT_ENTITIES)
         if raw_entities is None:

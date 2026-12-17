@@ -19,8 +19,8 @@ from .const import (
     CONF_SERIAL_NUMBER,
     CONF_SESSION_READ_KEY,
     CONF_SESSION_WRITE_KEY,
-    DOMAIN,
 )
+from .runtime import get_runtime_data
 
 TO_REDACT: set[str] = {
     CONF_CLIENT_PRIVATE_KEY,
@@ -50,21 +50,9 @@ async def async_get_config_entry_diagnostics(
     entry: ConfigEntry,
 ) -> dict[str, Any]:
     """Retourne les données de diagnostic anonymisées pour une ConfigEntry Smart Remote."""
-    runtime_data = getattr(entry, "runtime_data", None)
-    if runtime_data is None and hasattr(hass, "data") and isinstance(hass.data, Mapping):
-        domain_data = hass.data.get(DOMAIN, {})
-        if isinstance(domain_data, Mapping):
-            runtime_data = domain_data.get(entry.entry_id)
-
-    coordinator = None
-    client = None
-    if runtime_data is not None:
-        coordinator = getattr(runtime_data, "coordinator", None) or (
-            runtime_data.get("coordinator") if isinstance(runtime_data, Mapping) else None
-        )
-        client = getattr(runtime_data, "client", None) or (
-            runtime_data.get("client") if isinstance(runtime_data, Mapping) else None
-        )
+    runtime_data = get_runtime_data(hass, entry.entry_id)
+    coordinator = runtime_data.coordinator if runtime_data is not None else None
+    client = runtime_data.client if runtime_data is not None else None
 
     coord_info: dict[str, Any] = {}
     carousel_summary: list[dict[str, Any]] = []
@@ -105,14 +93,12 @@ async def async_get_config_entry_diagnostics(
             "session_generation": getattr(client, "session_generation", None),
         }
 
-    entry_data = dict(entry.data) if isinstance(getattr(entry, "data", None), Mapping) else {}
-    entry_options = (
-        dict(entry.options) if isinstance(getattr(entry, "options", None), Mapping) else {}
-    )
+    entry_data = dict(entry.data)
+    entry_options = dict(entry.options)
 
     return {
         "entry": {
-            "title": getattr(entry, "title", ""),
+            "title": entry.title,
             "data": async_redact_data(entry_data, TO_REDACT),
             "options": async_redact_data(entry_options, TO_REDACT),
         },

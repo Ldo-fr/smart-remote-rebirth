@@ -83,7 +83,7 @@ def main():
     )
     args = parser.parse_args()
 
-    with open(args.keys, "r", encoding="utf-8") as f:
+    with open(args.keys, encoding="utf-8") as f:
         keys = json.load(f)
 
     target_ip = args.ip or keys["ip"]
