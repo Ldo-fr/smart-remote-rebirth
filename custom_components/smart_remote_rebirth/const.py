@@ -81,6 +81,10 @@ CONF_WEBHOOK_ID = "webhook_id"
 # Ancien webhook devinable (smart_remote_<entry_id>) maintenu actif tant que les boutons déjà poussés
 # sur la télécommande n'ont pas été re-provisionnés avec l'URL secrète (première synchronisation réussie)
 CONF_LEGACY_WEBHOOK_PENDING = "legacy_webhook_pending"
+# Empreinte des boutons envoyés lors de la dernière synchronisation réussie (entités, URL, titre et
+# place de l'écran Home Assistant), persistée dans entry.data : au démarrage, des boutons inchangés ne
+# sont pas renvoyés, ce qui recréerait l'écran Home Assistant sous un nouvel identifiant
+CONF_LAST_SYNC_FINGERPRINT = "last_sync_fingerprint"
 
 # Ports et services réseau
 DEFAULT_PORT = 80
