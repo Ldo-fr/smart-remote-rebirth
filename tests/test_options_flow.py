@@ -17,13 +17,13 @@ PANASONIC = "sevenhugs.control.infrared:osm_T3825_31572c5c"
 BOSE = "sevenhugs.control.infrared:SOLO5_M3708_fff1980f"
 
 
-async def test_menu_offers_carousel_and_one_entry_per_remote_device(
+async def test_menu_offers_carousel_and_screen_editing(
     hass: HomeAssistant, loaded_entry: ConfigEntry
 ) -> None:
     result = await hass.config_entries.options.async_init(loaded_entry.entry_id)
 
     assert result["type"] is FlowResultType.MENU
-    assert list(result["menu_options"]) == ["carousel", "custom_device_0", "custom_device_1"]
+    assert list(result["menu_options"]) == ["carousel", "screen"]
 
 
 async def test_saving_entities_and_polling_updates_options_and_reloads(

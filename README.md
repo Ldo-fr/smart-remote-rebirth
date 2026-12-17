@@ -47,7 +47,6 @@ Native **Home Assistant** integration (compatible with HACS / Marketplace) and l
 | **Deep Sleep Management** | ✅ Operational | Tolerance to Wi-Fi sleep cycles when the remote sleeps and seamless keep-alive reconnection when picked up; a button sync that failed while the remote was asleep is retried automatically on wake-up. |
 | **Entity Management & Cleanup (Options Flow)** | ✅ Operational | Graphical UI in Home Assistant to select exposed entities and permanently delete legacy carousel devices/groups. |
 | **Carousel Ordering & Screen Renaming** | ✅ Operational | Reorder screens in the remote carousel, rename or hide screens, and pin the Home Assistant screen first via UI or `smart_remote_rebirth.set_carousel_order`. |
-| **6x12 Custom UI Touchscreen Grid Builder** | ✅ Operational | 1-click per-device graphical editor in **⚙️ Configure** (and `set_custom_ui_layout` / `restore_custom_ui_layout` services) to customize the `6x12` grid (`volume_channel`, `navigation`, `numpad`, `2x2` buttons, long-press, multi-page auto-pagination). |
 | **Lua Assistant Injector** | ✅ Operational | Automated webhook button provisioning pushed directly to the remote's embedded HTTP server. |
 | **Maintenance Buttons & HA Diagnostics** | ✅ Operational | Dedicated buttons (`force_sync`, `ping`, `backup_config`), screen restore from the backup (`restore_screens`) and anonymized Home Assistant diagnostics download (`diagnostics.py`). |
 | **Native Rich UI Screens (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 🔬 Explored, on hold | Using the firmware's own screens (dimmer, colours, media controls) for Home Assistant entities. A trial through Home Assistant's `emulated_hue` created real light screens, but turning colour lights on fails because of an `emulated_hue` bug. See [`docs/PROTOCOL_AND_API.md` § 5](docs/PROTOCOL_AND_API.md). |
@@ -106,32 +105,30 @@ Once the integration is installed and Home Assistant has restarted:
 
 ---
 
-## 🎨 Customizing Screens & Carousel Order (**⚙️ Configure**)
+## 🎨 Screens & Carousel Order (**⚙️ Configure**)
 
-Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integration card in **Settings > Devices & Services** to open the 1-click action menu:
+Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integration card in **Settings > Devices & Services**, then choose:
 
-1. **🏠 Carousel & Home Assistant Entities**:
+1. **🏠 Carousel & Home Assistant entities**:
    - Add or remove Home Assistant entities (`light`, `switch`, `scene`, `script`, `media_player`, etc.) exposed on the remote.
    - Reorder the `📟` device chips to change the carousel order on the remote, or click `✕` on a device chip to permanently delete it.
-   - Under **Advanced settings**, customize the Home Assistant screen title (default: `"Home Assistant"`) and choose whether to pin it in 1st position of the carousel.
-2. **🎨 Customize: `<Device Name>` (1-click per device)**:
-   - Each device on the remote appears directly in the menu as a clickable button.
-   - Clicking a device immediately opens its **`6x12` Touchscreen Grid Editor**:
-     - Rename or hide the screen in the carousel.
-     - Choose the top header button (e.g. `power`), the main central block (`volume_channel`, `navigation`, `arrows_trackpad`, `numpad`, `abcd`, or `none`), and any number of `2x2` buttons (automatically placed in rows of 3 with multi-page overflow).
-     - Or select **Restore factory layout** to revert the screen to its original firmware layout.
-   - Advanced automations can also use the **Developer Tools > Actions (Services)**:
-     - `smart_remote_rebirth.set_carousel_order`
-     - `smart_remote_rebirth.set_custom_ui_layout`
-     - `smart_remote_rebirth.restore_custom_ui_layout`
-     - `smart_remote_rebirth.restore_screens` (see [Backing Up & Restoring Screens](#-backing-up--restoring-screens))
-   - With several Smart Remotes, these actions require the `entry_id` field (the **Smart Remote** picker) to choose the target remote.
+   - Under **Advanced settings**, set the Home Assistant screen title (default: `"Home Assistant"`) and choose whether to pin it in 1st position of the carousel.
+2. **✏️ Rename or hide a screen**: pick a screen of the remote, then change its name or hide it from the carousel. Wake the remote (pick it up) before submitting.
+
+Automations can also use these actions (**Developer Tools > Actions**):
+- `smart_remote_rebirth.set_carousel_order`: reorder, rename or hide screens;
+- `smart_remote_rebirth.restore_screens` (see [Backing Up & Restoring Screens](#-backing-up--restoring-screens)).
+
+With several Smart Remotes, these actions require the `entry_id` field (the **Smart Remote** picker) to choose the target remote.
+
+> [!NOTE]
+> **Version 0.12 removed the 6x12 grid editor** and the `set_custom_ui_layout` / `restore_custom_ui_layout` actions. Grids you already customized stay as they are on the remote. Remove these actions from your automations if you used them.
 
 ---
 
 ## 💾 Backing Up & Restoring Screens
 
-1. Press the **Backup configuration** button on the device page. Home Assistant saves the carousel (order, screen names, hidden screens) and the 6x12 grid of each device. Its attributes show when it was taken and how many screens and grids it holds. Each press replaces the previous backup.
+1. Press the **Backup configuration** button on the device page. Home Assistant saves the carousel (order, screen names, hidden screens). Its attributes show when it was taken and how many screens it holds. Each press replaces the previous backup.
 2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel. The Home Assistant screen is found even though it is recreated each time the buttons are pushed, and its title setting (**⚙️ Configure > Advanced settings**) takes back the saved name.
 
 > [!NOTE]
@@ -144,7 +141,7 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
 - Home Assistant polls the remote over your local network every **60 seconds** by default. Change it under **⚙️ Configure > Advanced settings > Polling interval** (15 to 300 seconds).
 - The remote turns its Wi-Fi off while it sleeps. A missed poll is normal: the remote is only marked **disconnected** after **3 missed polls in a row**, and it is marked connected again on the next successful poll.
 - Picking up the remote or pressing one of its Home Assistant buttons wakes it. The integration polls it right away, and pushes the buttons again if an earlier push failed while it was asleep.
-- When Home Assistant has finished starting, the buttons are pushed to the remote only if they changed since the last successful push (exposed entities, screen title, carousel order) or if the Home Assistant screen is missing from the remote. To push them anyway, tick **Trigger immediate resync to remote** under **⚙️ Configure**.
+- When Home Assistant has finished starting, the buttons are pushed to the remote only if they changed since the last successful push (exposed entities, screen title, carousel order) or if the Home Assistant screen is missing from the remote. To push them anyway, open **⚙️ Configure > 🏠 Carousel & Home Assistant entities** and submit the form.
 - Button presses do not wait for polling: the remote calls Home Assistant directly through the webhook.
 
 ---
@@ -181,23 +178,6 @@ automation:
           items:
             - "Panasonic TV"
             - "Home Assistant"
-```
-
-**Rebuild a device screen** with a volume block and three buttons:
-
-```yaml
-action: smart_remote_rebirth.set_custom_ui_layout
-data:
-  device: "Bose SOLO5"
-  top_key: power
-  widgets:
-    - type: volume_channel
-    - type: button
-      key: mute
-    - type: button
-      key: play
-    - type: button
-      key: pause
 ```
 
 ---

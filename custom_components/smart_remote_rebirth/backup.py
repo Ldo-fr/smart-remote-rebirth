@@ -6,8 +6,8 @@ Deux parties :
   ``config_key``). L'application officielle l'envoyait par ``PUT /api/config`` pour rattacher une
   télécommande neuve à une configuration existante, dont le contenu venait du cloud Sevenhugs, fermé :
   elle ne permet plus de restaurer les écrans, et sert seulement de trace ;
-- les écrans (``screens``) : ordre, noms et visibilité du carrousel, et grilles 6x12, que le service
-  ``restore_screens`` réécrit sur la télécommande.
+- les écrans (``screens``) : ordre, noms et visibilité du carrousel, que le service ``restore_screens``
+  réécrit sur la télécommande.
 
 La clé est un secret : elle reste dans un fichier privé de ``.storage`` et n'apparaît ni dans les
 attributs ni dans les diagnostics.
@@ -27,10 +27,12 @@ STORAGE_VERSION = 1
 
 
 class ScreensBackup(TypedDict):
-    """Écrans sauvegardés (``AsyncSmartRemoteClient.async_export_screens``)."""
+    """Écrans sauvegardés (``AsyncSmartRemoteClient.async_export_screens``).
+
+    Les sauvegardes faites avant la 0.12 contiennent aussi les grilles 6x12 (``custom_ui``), ignorées.
+    """
 
     carousel_order: list[dict[str, Any]]
-    custom_ui: dict[str, dict[str, Any]]
 
 
 class ConfigBackup(TypedDict):

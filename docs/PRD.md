@@ -8,7 +8,7 @@
 | :--- | :--- |
 | **Nom du projet** | Smart Remote Rebirth (`smart_remote_rebirth`) |
 | **Statut du document** | **Source Unique de Vérité (Single Source of Truth)** |
-| **Version actuelle** | `0.11.4` (Jalons v0.4 à v0.11 complétés) |
+| **Version actuelle** | `0.12.0` (Jalons v0.4 à v0.12 complétés) |
 | **Qualité Home Assistant** | Niveau **Platinum** de l'Integration Quality Scale (`quality_scale.yaml`) |
 | **Matériel cible** | Sevenhugs Smart Remote (Modèle `SR1A`, FCC ID `2AEVC-SR1A`) |
 | **Firmware de référence** | `0.76.4-19.6.3-ae` (`API Version 31`, `Min Version 24`) |
@@ -94,12 +94,12 @@ smart-remote-rebirth/
 │       ├── backup.py                       # Sauvegarde privée (.storage) de la configuration et des écrans
 │       ├── binary_sensor.py                # Capteur binaire de connectivité (connectivity)
 │       ├── button.py                       # 3 boutons d'action (force_sync, ping, backup_config)
+│       ├── carousel.py                     # Ordonnancement non destructif du carrousel (merge_carousel_order)
 │       ├── client.py                       # Client HTTP Keep-Alive asynchrone et gestion de session
 │       ├── config_flow.py                  # ConfigFlow (mDNS, IP, PIN, reauth, reconfigure) & OptionsFlow
 │       ├── const.py                        # Constantes normatives du domaine
 │       ├── coordinator.py                  # DataUpdateCoordinator et résilience Deep Sleep
 │       ├── crypto.py                       # Primitives TLV8, SRP-6a, Ed25519, X25519, ChaCha20-Poly1305
-│       ├── custom_ui.py                    # Moteur de grilles tactiles 6x12 (SrCustomUiApi) et ordonnancement du carrousel
 │       ├── diagnostics.py                  # Export de diagnostic anonymisé Home Assistant
 │       ├── entity.py                       # Classe de base commune et rattachement au Device Registry
 │       ├── entry_updates.py                # Mise à jour des options sans rechargement de l'entrée
@@ -109,7 +109,7 @@ smart-remote-rebirth/
 │       ├── quality_scale.yaml              # Suivi des règles de l'Integration Quality Scale (niveau Platinum)
 │       ├── runtime.py                      # Données d'exécution de l'entrée (entry.runtime_data)
 │       ├── services.py                     # Enregistrement et traitement des services de l'intégration
-│       ├── services.yaml                   # Définitions UI des services (set_carousel_order, set_custom_ui_layout, restore_custom_ui_layout, restore_screens)
+│       ├── services.yaml                   # Définitions UI des services (set_carousel_order, restore_screens)
 │       ├── strings.json                    # Chaînes de référence du ConfigFlow / OptionsFlow / Entités
 │       └── webhook.py                      # Réception locale sécurisée, validation et dispatch HA
 ├── docs/                                   # Pilier 2 : Documentation de référence
@@ -233,7 +233,7 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 | `binary_sensor` | `connectivity` | `CONNECTIVITY` / `DIAGNOSTIC` | Toujours `available=True`. Indique `on` lorsque la télécommande est connectée ou en veille tolérée (< 3 échecs), et `off` au-delà. Expose l'attribut `consecutive_failures`. |
 | `button` | `force_sync` | `DIAGNOSTIC` (`mdi:sync`) | Force un rafraîchissement immédiat du coordinateur (`async_request_refresh`), puis renvoie les boutons si une synchronisation précédente a échoué (`resync_pending`). Sinon, il ne renvoie rien. |
 | `button` | `ping` | `DIAGNOSTIC` (`mdi:network-outline`) | Émet un `GET /api/hello` (servi en clair par la télécommande, seul le statut compte) puis rafraîchit le coordinateur. |
-| `button` | `backup_config` | `DIAGNOSTIC` (`mdi:cloud-download`) | Récupère `GET /api/config` (`config_id`, `config_name`, `config_key`) ainsi que les écrans (ordre, noms et visibilité du carrousel, grille `6x12` de chaque appareil), et enregistre le tout dans un fichier privé de `.storage`, supprimé avec l'intégration. Chaque appui remplace la sauvegarde précédente. Expose `config_id`, `config_name`, `saved_at` et le nombre d'écrans et de grilles dans ses attributs, jamais la clé. |
+| `button` | `backup_config` | `DIAGNOSTIC` (`mdi:cloud-download`) | Récupère `GET /api/config` (`config_id`, `config_name`, `config_key`) ainsi que les écrans (ordre, noms et visibilité du carrousel), et enregistre le tout dans un fichier privé de `.storage`, supprimé avec l'intégration. Chaque appui remplace la sauvegarde précédente. Expose `config_id`, `config_name`, `saved_at` et le nombre d'écrans et de grilles dans ses attributs, jamais la clé. |
 
 > [!NOTE]
 > Aucune plateforme `sensor.py` ni capteur binaire `charging` ne doit être exposé, le firmware `v0.76.4` ne fournissant pas ces métriques sur l'API locale.
@@ -261,24 +261,21 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 4. **Envoi au démarrage uniquement si nécessaire** :
    - L'envoi de démarrage attend que Home Assistant ait fini de démarrer (`async_at_started`) : avant, les entités des autres intégrations ne sont pas encore chargées et leurs noms conviviaux manquent.
    - Il est sauté si les boutons sont identiques à ceux du dernier envoi réussi : une empreinte (`last_sync_fingerprint`, dans `entry.data`) couvre les boutons, le titre de l'écran Home Assistant, son épinglage et l'ordre du carrousel. Elle est effacée avant chaque envoi et enregistrée après un envoi réussi.
-   - L'envoi a quand même lieu si l'écran Home Assistant a disparu de la télécommande, ou si l'utilisateur coche l'option ponctuelle de resynchronisation immédiate. La raison de l'envoi est journalisée.
+   - L'envoi a quand même lieu si l'écran Home Assistant a disparu de la télécommande, ou si l'utilisateur enregistre le formulaire du carrousel (qui pose l'option ponctuelle `trigger_resync`). La raison de l'envoi est journalisée.
 
-### FR-6 : Ordonnancement du Carrousel & Grilles Tactiles Custom UI `6x12` (`custom_ui.py` & `OptionsFlow`)
-1. **Menu d'accueil 1-clic dans l'Options Flow (`⚙️ Configurer`)** :
-   - Utilise `async_show_menu` à l'ouverture de `⚙️ Configurer` pour afficher :
-     - Une entrée **`🏠 Carrousel & Entités Home Assistant`** ouvrant le formulaire de gestion des entités, de l'ordre du carrousel et des paramètres avancés (`async_step_carousel`).
-     - Une liste de boutons 1-clic **`🎨 Personnaliser : <Nom de l'appareil> (<catégorie>)`** (1 bouton par appareil présent sur la télécommande) ouvrant directement l'éditeur graphique `6x12` (`async_step_custom_ui`) de l'appareil sans étape intermédiaire.
+### FR-6 : Ordonnancement du Carrousel et Écrans (`carousel.py` & `OptionsFlow`)
+1. **Menu d'accueil de l'Options Flow (`⚙️ Configurer`)** : `async_show_menu` avec deux entrées traduites :
+   - **`🏠 Carrousel & entités Home Assistant`** : formulaire des entités, de l'ordre du carrousel et des paramètres avancés (`async_step_carousel`).
+   - **`✏️ Renommer ou masquer un écran`** : choix d'un écran de la télécommande (`async_step_screen`), puis son nom et sa visibilité (`async_step_screen_edit`), écrits directement sur la télécommande. L'écran Home Assistant n'y figure pas : son titre est un paramètre avancé du carrousel. Une télécommande endormie affiche une erreur et garde le formulaire ouvert.
 2. **Ordonnancement non-destructif du carrousel (`carousel_order`)** :
    - Épingle par défaut l'écran Home Assistant (`sevenhugs.control.webhooks:*`) en 1ère position du carrousel et le renomme `"Home Assistant"` via `PATCH /api/settings`.
    - Permet de réordonner, renommer ou masquer n'importe quel écran par son nom convivial, l'alias `"home_assistant"` ou son `component_id` via l'Options Flow ou le service `smart_remote_rebirth.set_carousel_order`.
-3. **Constructeur déclaratif de grilles `6x12` (`SrCustomUiApi`)** :
-   - Valide et place automatiquement les widgets (`volume_channel`, `navigation`, `arrows_trackpad`, `numpad`, `abcd`, `button` `2x2` avec support `long_press_key`) sur la grille `6x12` de la télécommande avec création automatique de pages additionnelles en cas de dépassement et détection stricte des collisions (`HomeAssistantError`).
-   - Expose l'éditeur graphique dans l'Options Flow ainsi que les services `smart_remote_rebirth.set_custom_ui_layout` (avec mode expert `raw_layout`) et `smart_remote_rebirth.restore_custom_ui_layout`.
+3. **Grilles `6x12` : hors périmètre depuis la 0.12** : l'éditeur de grilles et les services `set_custom_ui_layout` / `restore_custom_ui_layout` ont été retirés (complexes pour un usage rare). Les grilles déjà personnalisées restent sur la télécommande ; l'API `SrCustomUiApi` reste documentée dans `docs/PROTOCOL_AND_API.md`.
 
 ### FR-7 : Sauvegarde et Restauration des Écrans (`backup.py` & `restore_screens`)
-1. **Sauvegarde** : le bouton `backup_config` (FR-3) enregistre l'ordre, les noms et la visibilité du carrousel ainsi que la grille `6x12` de chaque appareil.
+1. **Sauvegarde** : le bouton `backup_config` (FR-3) enregistre l'ordre, les noms et la visibilité du carrousel.
 2. **Restauration (`smart_remote_rebirth.restore_screens`)** :
-   - Remet l'ordre, les noms et la visibilité du carrousel, puis les grilles `6x12` sauvegardées.
+   - Remet l'ordre, les noms et la visibilité du carrousel. Les grilles `6x12` des sauvegardes faites avant la 0.12 sont ignorées.
    - Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse du service ; les écrans ajoutés depuis restent en fin de carrousel.
    - L'écran Home Assistant, recréé sous un nouvel identifiant à chaque envoi des boutons, est retrouvé par son préfixe `sevenhugs.control.webhooks:` ; l'option de titre de l'écran reprend le nom sauvegardé.
 3. **Limites** : la sauvegarde ne contient ni les appareils eux-mêmes ni leurs codes infrarouges. Un appareil supprimé puis rajouté obtient en général un nouvel identifiant, si bien qu'une réinitialisation d'usine ne peut pas être annulée ainsi.
@@ -321,10 +318,14 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 - **Tests** : suite pytest exécutée contre un vrai Home Assistant et une télécommande virtuelle qui parle le vrai protocole (`docs/TEST_INFRA.md`), couverture minimale de 95 %, typage strict (mypy).
 - **Qualité** : erreurs traduites, comportements relevés sur la vraie télécommande (`config_id` exigé, écrans renommés par leur appareil), niveaux Gold puis Platinum de l'Integration Quality Scale.
 
-### ✅ Jalon v0.11 (Actuel) — Sauvegarde des Écrans & Envoi au Démarrage
+### ✅ Jalon v0.11 — Sauvegarde des Écrans & Envoi au Démarrage
 - **Sauvegarde et restauration des écrans** (FR-7) : bouton `backup_config` étendu et service `smart_remote_rebirth.restore_screens`, y compris pour l'écran Home Assistant recréé.
 - **Envoi au démarrage** (FR-5) : uniquement une fois Home Assistant démarré, et seulement si les boutons ont changé.
 - **Nettoyage** : retrait des alias `Sevenhugs*` et du code de compatibilité devenu inutile.
+
+### ✅ Jalon v0.12 (Actuel) — Simplification de la Configuration
+- **Retrait de la personnalisation des grilles `6x12`** : éditeur, services `set_custom_ui_layout` et `restore_custom_ui_layout`, grilles de la sauvegarde.
+- **Nouvel écran « Renommer ou masquer un écran »** dans `⚙️ Configurer`, et menu d'accueil traduit.
 
 ### 💡 Jalon v1.0 (Long Terme / Exploratoire) — Interfaces Riches Natives
 - **Objectif** : piloter des entités Home Assistant avec les écrans riches du firmware (`sevenhugs.ui.light` avec variateur et couleurs, écrans média), au lieu des boutons de l'écran Webhooks.

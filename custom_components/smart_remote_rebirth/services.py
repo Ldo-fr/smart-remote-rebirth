@@ -1,4 +1,4 @@
-"""Services Home Assistant de Smart Remote Rebirth (carrousel et grilles Custom UI 6x12).
+"""Services Home Assistant de Smart Remote Rebirth (carrousel et restauration des écrans).
 
 Les services sont enregistrés une seule fois dans ``async_setup`` (et non à chaque ConfigEntry),
 conformément aux règles Home Assistant : ils restent déclarés même sans télécommande chargée et
@@ -25,12 +25,9 @@ from .const import (
     CONF_PIN_HA_FIRST,
     CONF_WEBHOOK_SCREEN_NAME,
     DOMAIN,
-    SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
     SERVICE_RESTORE_SCREENS,
     SERVICE_SET_CAROUSEL_ORDER,
-    SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
-from .custom_ui import build_custom_ui_payload, resolve_component_id_from_carousel
 from .entry_updates import async_update_entry_without_reload
 from .runtime import SmartRemoteData
 
@@ -39,16 +36,6 @@ _LOGGER = logging.getLogger(__name__)
 ATTR_ENTRY_ID = "entry_id"
 ATTR_ITEMS = "items"
 ATTR_CAROUSEL_ORDER = "carousel_order"  # Alias rétro-compatible de "items"
-ATTR_DEVICE = "device"
-ATTR_COMPONENT_ID = "component_id"  # Alias rétro-compatible de "device"
-ATTR_WIDGETS = "widgets"
-ATTR_SCREENS = "screens"
-ATTR_RAW_LAYOUT = "raw_layout"
-ATTR_TOP_KEY = "top_key"
-ATTR_TOP_ICON = "top_icon"
-
-DEFAULT_TOP_KEY = "power"
-DEFAULT_TOP_ICON = "speakers"
 
 
 # ============================================================================
@@ -90,20 +77,6 @@ def _carousel_items(value: Any) -> list[str | dict[str, Any]]:
     return items
 
 
-def _list_of_dicts(value: Any) -> list[dict[str, Any]]:
-    """Liste d'objets (widgets ou écrans)."""
-    if isinstance(value, list) and all(isinstance(item, Mapping) for item in value):
-        return [dict(item) for item in value]
-    raise vol.Invalid(f"Liste d'objets attendue, reçu {value!r}")
-
-
-def _dict(value: Any) -> dict[str, Any]:
-    """Objet (dictionnaire)."""
-    if isinstance(value, Mapping):
-        return dict(value)
-    raise vol.Invalid(f"Objet attendu, reçu {type(value).__name__}")
-
-
 def _merge_alias(new_key: str, old_key: str) -> Any:
     """Recopie un ancien nom de paramètre vers le nouveau s'il est seul renseigné."""
 
@@ -116,19 +89,7 @@ def _merge_alias(new_key: str, old_key: str) -> Any:
     return validate
 
 
-def _require_device(data: dict[str, Any]) -> dict[str, Any]:
-    """Le paramètre « device » (ou son alias « component_id ») est obligatoire."""
-    if ATTR_DEVICE not in data:
-        raise vol.Invalid("Le paramètre « device » est requis")
-    return data
-
-
 _ENTRY_ID_FIELD = {vol.Optional(ATTR_ENTRY_ID): _non_empty_string}
-_DEVICE_FIELDS = {
-    vol.Optional(ATTR_DEVICE): _non_empty_string,
-    vol.Optional(ATTR_COMPONENT_ID): _non_empty_string,
-}
-
 SET_CAROUSEL_ORDER_SCHEMA = vol.All(
     vol.Schema(
         {
@@ -140,28 +101,6 @@ SET_CAROUSEL_ORDER_SCHEMA = vol.All(
         }
     ),
     _merge_alias(ATTR_ITEMS, ATTR_CAROUSEL_ORDER),
-)
-
-SET_CUSTOM_UI_LAYOUT_SCHEMA = vol.All(
-    vol.Schema(
-        {
-            **_DEVICE_FIELDS,
-            vol.Optional(ATTR_WIDGETS): _list_of_dicts,
-            vol.Optional(ATTR_SCREENS): _list_of_dicts,
-            vol.Optional(ATTR_RAW_LAYOUT): _dict,
-            vol.Optional(ATTR_TOP_KEY): _non_empty_string,
-            vol.Optional(ATTR_TOP_ICON): _non_empty_string,
-            **_ENTRY_ID_FIELD,
-        }
-    ),
-    _merge_alias(ATTR_DEVICE, ATTR_COMPONENT_ID),
-    _require_device,
-)
-
-RESTORE_CUSTOM_UI_LAYOUT_SCHEMA = vol.All(
-    vol.Schema({**_DEVICE_FIELDS, **_ENTRY_ID_FIELD}),
-    _merge_alias(ATTR_DEVICE, ATTR_COMPONENT_ID),
-    _require_device,
 )
 
 RESTORE_SCREENS_SCHEMA = vol.Schema(_ENTRY_ID_FIELD)
@@ -202,26 +141,6 @@ def resolve_runtime_data(hass: HomeAssistant, entry_id: str | None = None) -> Sm
     return next(iter(loaded.values()))
 
 
-def _carousel_from_runtime(runtime_data: SmartRemoteData) -> list[dict[str, Any]]:
-    """Extrait la liste carousel_order en cache du coordinateur si disponible."""
-    coord_data = runtime_data.coordinator.data
-    if isinstance(coord_data, Mapping):
-        raw_settings = coord_data.get("raw_settings")
-        if isinstance(raw_settings, Mapping) and isinstance(raw_settings.get("carousel_order"), list):
-            return list(raw_settings["carousel_order"])
-    return []
-
-
-async def _async_resolve_component_id(client: Any, runtime_data: SmartRemoteData, target: str) -> str:
-    """Résout un nom d'écran ou un component_id à partir du carrousel (cache, sinon télécommande)."""
-    carousel = _carousel_from_runtime(runtime_data)
-    if not carousel:
-        settings = await client.async_request("GET", "/api/settings")
-        if isinstance(settings, Mapping) and isinstance(settings.get("carousel_order"), list):
-            carousel = list(settings["carousel_order"])
-    return resolve_component_id_from_carousel(target, carousel)
-
-
 # ============================================================================
 # 3. HANDLERS
 # ============================================================================
@@ -249,68 +168,6 @@ async def _async_handle_set_carousel_order(hass: HomeAssistant, call: Any) -> No
             translation_domain=DOMAIN,
             translation_key="carousel_update_failed",
             translation_placeholders={"error": str(err)},
-        ) from err
-
-
-async def _async_handle_set_custom_ui_layout(hass: HomeAssistant, call: Any) -> None:
-    data = _call_data(call)
-    runtime_data = resolve_runtime_data(hass, data.get(ATTR_ENTRY_ID))
-    client = runtime_data.client
-    target = data[ATTR_DEVICE]
-
-    try:
-        component_id = await _async_resolve_component_id(client, runtime_data, target)
-        raw_layout = data.get(ATTR_RAW_LAYOUT)
-        existing_ui: dict[str, Any] | None = None
-        available_commands: list[dict[str, Any]] = []
-
-        if raw_layout is None:
-            try:
-                existing_ui = await client.async_get_custom_ui(component_id)
-            except Exception:
-                existing_ui = None
-            try:
-                available_commands = await client.async_get_device_commands(component_id)
-            except Exception:
-                available_commands = []
-
-        payload = build_custom_ui_payload(
-            component_id,
-            widgets=data.get(ATTR_WIDGETS),
-            screens=data.get(ATTR_SCREENS),
-            raw_layout=raw_layout,
-            top_key=data.get(ATTR_TOP_KEY, DEFAULT_TOP_KEY),
-            top_icon=data.get(ATTR_TOP_ICON, DEFAULT_TOP_ICON),
-            existing_ui=existing_ui,
-            available_commands=available_commands,
-        )
-        await client.async_set_custom_ui(component_id, payload)
-    except HomeAssistantError:
-        raise
-    except Exception as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="custom_ui_failed",
-            translation_placeholders={"device": str(target), "error": str(err)},
-        ) from err
-
-
-async def _async_handle_restore_custom_ui_layout(hass: HomeAssistant, call: Any) -> None:
-    data = _call_data(call)
-    runtime_data = resolve_runtime_data(hass, data.get(ATTR_ENTRY_ID))
-    client = runtime_data.client
-    target = data[ATTR_DEVICE]
-
-    try:
-        component_id = await _async_resolve_component_id(client, runtime_data, target)
-        await client.async_restore_custom_ui(component_id)
-    except HomeAssistantError:
-        raise
-    except Exception as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="custom_ui_restore_failed",
-            translation_placeholders={"device": str(target), "error": str(err)},
         ) from err
 
 
@@ -346,25 +203,13 @@ async def _async_handle_restore_screens(hass: HomeAssistant, call: Any) -> Servi
         _LOGGER.warning(
             "Écrans absents de la télécommande, non restaurés : %s", ", ".join(result["missing"])
         )
-    _LOGGER.info(
-        "Sauvegarde du %s restaurée : %d écrans, %d grilles",
-        backup["saved_at"],
-        result["screens"],
-        result["layouts"],
-    )
+    _LOGGER.info("Sauvegarde du %s restaurée : %d écrans", backup["saved_at"], result["screens"])
     await runtime_data.coordinator.async_request_refresh()
     return {**result, "saved_at": backup["saved_at"]}
 
 
 SERVICES: tuple[tuple[str, Any, Any, SupportsResponse], ...] = (
     (SERVICE_SET_CAROUSEL_ORDER, _async_handle_set_carousel_order, SET_CAROUSEL_ORDER_SCHEMA, SupportsResponse.NONE),
-    (SERVICE_SET_CUSTOM_UI_LAYOUT, _async_handle_set_custom_ui_layout, SET_CUSTOM_UI_LAYOUT_SCHEMA, SupportsResponse.NONE),
-    (
-        SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
-        _async_handle_restore_custom_ui_layout,
-        RESTORE_CUSTOM_UI_LAYOUT_SCHEMA,
-        SupportsResponse.NONE,
-    ),
     (SERVICE_RESTORE_SCREENS, _async_handle_restore_screens, RESTORE_SCREENS_SCHEMA, SupportsResponse.OPTIONAL),
 )
 
