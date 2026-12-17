@@ -100,6 +100,8 @@ class MockSmartRemoteServer:
         self.restored_custom_ui_ids: list[str] = []
         # DeviceInfo reçus par PUT /api/devices (renommages)
         self.renamed_devices: list[dict[str, Any]] = []
+        # Comme le vrai firmware, chaque écran Webhooks créé par l'assistant Lua a un nouvel identifiant
+        self.webhook_screens_created = 0
 
     async def start(self, port: int = 0) -> None:
         """Démarre le serveur mock sur un port local (dynamique par défaut, ou celui d'un redémarrage)."""
@@ -507,6 +509,12 @@ class MockSmartRemoteServer:
                     if item.get("id") == item_id and isinstance(req_data.get("name"), str):
                         item["name"] = req_data["name"]
             resp_obj = {}
+        elif path == "/api/devices" and method == "DELETE":
+            # Suppression d'un appareil : son écran disparaît du carrousel
+            if isinstance(req_data, dict):
+                item_id = f"{req_data.get('package_id')}:{req_data.get('device_id')}"
+                self.carousel_order = [item for item in self.carousel_order if item.get("id") != item_id]
+            resp_obj = {}
         elif path == "/api/devices":
             resp_obj = {"url": "/api/devices/sevenhugs.control.webhooks/setup"}
         elif path == "/api/custom/widgets":
@@ -590,10 +598,11 @@ class MockSmartRemoteServer:
                 str(item.get("id", "")).startswith("sevenhugs.control.webhooks:")
                 for item in self.carousel_order
             ):
+                self.webhook_screens_created += 1
                 self.carousel_order.append({
                     "hidden": False,
                     "ui_package_id": "sevenhugs.ui.webhooks",
-                    "id": "sevenhugs.control.webhooks:1",
+                    "id": f"sevenhugs.control.webhooks:{self.webhook_screens_created}",
                     "category": "services",
                     "name": "Webhooks",
                 })

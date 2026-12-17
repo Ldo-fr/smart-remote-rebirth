@@ -31,6 +31,7 @@ from .const import (
     SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
 from .custom_ui import build_custom_ui_payload, resolve_component_id_from_carousel
+from .entry_updates import async_update_entry_without_reload
 from .runtime import SmartRemoteData
 
 _LOGGER = logging.getLogger(__name__)
@@ -331,6 +332,15 @@ async def _async_handle_restore_screens(hass: HomeAssistant, call: Any) -> Servi
             translation_key="screens_restore_failed",
             translation_placeholders={"error": str(err)},
         ) from err
+
+    # Le titre de l'écran Home Assistant est un réglage de l'intégration, réappliqué à chaque envoi des
+    # boutons : il suit le nom restauré, sans recharger l'intégration (qui renverrait les boutons)
+    webhook_screen_name = result.pop("webhook_screen_name", None)
+    entry = runtime_data.coordinator.entry
+    if webhook_screen_name and entry.options.get(CONF_WEBHOOK_SCREEN_NAME) != webhook_screen_name:
+        async_update_entry_without_reload(
+            hass, entry, options={**entry.options, CONF_WEBHOOK_SCREEN_NAME: webhook_screen_name}
+        )
 
     if result["missing"]:
         _LOGGER.warning(

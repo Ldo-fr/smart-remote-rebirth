@@ -131,7 +131,7 @@ Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Re
 ## 💾 Sauvegarder et restaurer les écrans
 
 1. Appuyez sur le bouton **Sauvegarder la configuration** de la page de l'appareil. Home Assistant enregistre le carrousel (ordre, noms des écrans, écrans masqués) et la grille 6x12 de chaque appareil. Ses attributs indiquent la date de la sauvegarde et le nombre d'écrans et de grilles qu'elle contient. Chaque appui remplace la sauvegarde précédente.
-2. Pour remettre les écrans, par exemple après une mauvaise manipulation, appelez l'action `smart_remote_rebirth.restore_screens` (**Outils de développement > Actions**). Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse ; ceux ajoutés depuis restent à la fin du carrousel.
+2. Pour remettre les écrans, par exemple après une mauvaise manipulation, appelez l'action `smart_remote_rebirth.restore_screens` (**Outils de développement > Actions**). Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse ; ceux ajoutés depuis restent à la fin du carrousel. L'écran Home Assistant est retrouvé bien qu'il soit recréé à chaque envoi des boutons, et son réglage de titre (**⚙️ Configurer > Paramètres avancés**) reprend le nom sauvegardé.
 
 > [!NOTE]
 > La sauvegarde couvre ce que l'intégration sait réécrire. Elle ne contient **pas** les appareils eux-mêmes ni leurs codes infrarouges, et ne s'applique qu'aux appareils encore présents sur la télécommande : un appareil supprimé puis rajouté reçoit en général un nouvel identifiant, donc une réinitialisation ne se rattrape pas ainsi. L'application officielle rattachait une télécommande réinitialisée à sa configuration par le cloud Sevenhugs, qui n'existe plus.

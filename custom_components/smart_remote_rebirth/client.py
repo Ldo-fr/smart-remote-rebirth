@@ -1021,7 +1021,9 @@ class AsyncSmartRemoteClient:
 
         Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans ``missing`` ; ceux ajoutés
         depuis restent à la suite du carrousel. Une grille d'origine (``customized`` faux) est restaurée
-        par ``PUT /api/custom/restore``.
+        par ``PUT /api/custom/restore``. L'écran Home Assistant change d'identifiant à chaque envoi des
+        boutons (il est supprimé puis recréé) : il est retrouvé par son paquet, et son nom sauvegardé est
+        renvoyé dans ``webhook_screen_name``.
         """
         settings = await self.async_request("GET", "/api/settings")
         carousel = settings.get("carousel_order") if isinstance(settings, dict) else None
@@ -1029,11 +1031,18 @@ class AsyncSmartRemoteClient:
             str(item["id"]) for item in (carousel if isinstance(carousel, list) else [])
             if isinstance(item, dict) and item.get("id")
         }
+        current_webhooks = [item_id for item_id in current_ids if item_id.startswith(WEBHOOKS_PACKAGE_PREFIX)]
+
+        def resolve(item_id: str) -> str:
+            if item_id.startswith(WEBHOOKS_PACKAGE_PREFIX) and len(current_webhooks) == 1:
+                return current_webhooks[0]
+            return item_id
+
         saved_carousel = [item for item in screens.get("carousel_order") or [] if isinstance(item, dict) and item.get("id")]
         saved_ui = screens.get("custom_ui") or {}
         missing = sorted(
-            {str(item["id"]) for item in saved_carousel} - current_ids
-            | {str(item_id) for item_id in saved_ui} - current_ids
+            {str(item["id"]) for item in saved_carousel if resolve(str(item["id"])) not in current_ids}
+            | {str(item_id) for item_id in saved_ui if item_id not in current_ids}
         )
 
         layouts = 0
@@ -1047,16 +1056,25 @@ class AsyncSmartRemoteClient:
             layouts += 1
 
         ordered: list[str | dict[str, Any]] = []
+        webhook_screen_name: str | None = None
         for item in saved_carousel:
-            if str(item["id"]) not in current_ids:
+            item_id = resolve(str(item["id"]))
+            if item_id not in current_ids:
                 continue
-            spec: dict[str, Any] = {"id": str(item["id"]), "hidden": bool(item.get("hidden", False))}
+            spec: dict[str, Any] = {"id": item_id, "hidden": bool(item.get("hidden", False))}
             if isinstance(item.get("name"), str) and item["name"].strip():
                 spec["name"] = item["name"]
+                if item_id.startswith(WEBHOOKS_PACKAGE_PREFIX):
+                    webhook_screen_name = item["name"].strip()
             ordered.append(spec)
         if ordered:
             await self.async_update_carousel_order(ordered)
-        return {"screens": len(ordered), "layouts": layouts, "missing": missing}
+        return {
+            "screens": len(ordered),
+            "layouts": layouts,
+            "missing": missing,
+            "webhook_screen_name": webhook_screen_name,
+        }
 
     async def _async_patch_carousel_order(self, settings: Any, carousel: list[dict[str, Any]]) -> None:
         """Envoie le nouvel ordre du carrousel.

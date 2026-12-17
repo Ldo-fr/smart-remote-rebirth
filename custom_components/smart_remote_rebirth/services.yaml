@@ -104,7 +104,7 @@ restore_custom_ui_layout:
 
 restore_screens:
   name: Restore screens from backup
-  description: Write back the screens saved by the "Backup configuration" button (carousel order, names and visibility, and 6x12 grids). Screens deleted since the backup are skipped; screens added since stay at the end of the carousel. Infrared devices themselves are not recreated. Returns the number of screens and grids restored and the screens that are missing.
+  description: Write back the screens saved by the "Backup configuration" button (carousel order, names and visibility, and 6x12 grids). Screens deleted since the backup are skipped; screens added since stay at the end of the carousel. The Home Assistant screen is found even after being recreated, and its title setting takes back the saved name. Infrared devices themselves are not recreated. Returns the number of screens and grids restored and the screens that are missing.
   fields:
     entry_id:
       name: Smart Remote

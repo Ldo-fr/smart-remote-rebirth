@@ -12,11 +12,14 @@ import pytest
 
 from custom_components.smart_remote_rebirth.client import SmartRemoteConnectionError
 from custom_components.smart_remote_rebirth.const import (
+    CONF_ENTITIES,
+    CONF_WEBHOOK_SCREEN_NAME,
     DOMAIN,
     SERVICE_RESTORE_SCREENS,
     SERVICE_SET_CAROUSEL_ORDER,
     SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
+from tests.conftest import async_set_options
 from tests.mock_remote import MockSmartRemoteServer
 
 PANASONIC = "sevenhugs.control.infrared:osm_T3825_31572c5c"
@@ -163,3 +166,37 @@ async def test_unreachable_remote_fails_the_backup(
     with pytest.raises(HomeAssistantError) as error:
         await _backup(hass, loaded_entry)
     assert error.value.translation_key == "backup_unreachable"
+
+
+def _home_assistant_screen(remote: MockSmartRemoteServer) -> dict[str, Any]:
+    return next(item for item in remote.carousel_order if item["id"].startswith("sevenhugs.control.webhooks:"))
+
+
+async def test_restore_follows_the_recreated_home_assistant_screen(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    """Cas relevé sur la vraie télécommande : renommer l'écran Home Assistant le recrée sous un autre id."""
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
+    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    await _backup(hass, loaded_entry)
+    saved = _home_assistant_screen(remote)
+    saved_order = [item["id"] for item in remote.carousel_order]
+
+    await async_set_options(hass, loaded_entry, **{CONF_WEBHOOK_SCREEN_NAME: "test"})
+    await loaded_entry.runtime_data.sync_task
+    recreated = _home_assistant_screen(remote)
+    assert recreated["id"] != saved["id"]
+    assert recreated["name"] == "test"
+
+    response = await _restore(hass)
+    await hass.async_block_till_done()
+
+    assert response["missing"] == []
+    assert _home_assistant_screen(remote)["name"] == saved["name"]
+    assert [item["id"] for item in remote.carousel_order] == [
+        recreated["id"] if item_id == saved["id"] else item_id for item_id in saved_order
+    ]
+    # Le réglage suit, sans recharger l'intégration : le prochain envoi des boutons garde le nom restauré
+    assert loaded_entry.options[CONF_WEBHOOK_SCREEN_NAME] == saved["name"]
+    assert loaded_entry.runtime_data.sync_task is None or loaded_entry.runtime_data.sync_task.done()
+    assert _home_assistant_screen(remote)["id"] == recreated["id"]
