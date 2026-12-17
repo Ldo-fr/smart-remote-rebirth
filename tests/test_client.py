@@ -213,7 +213,7 @@ async def test_async_request_transparent_reconnect_on_closed_socket() -> None:
     try:
         # 1. Première requête nominale (provoque le premier Pair-Verify)
         resp1 = await client.async_request("GET", "/api/settings")
-        assert resp1.get("battery") == 95
+        assert resp1.get("config_id") == server.config_id
         assert server.m1_verify_count == 1
 
         # 2. Simulation d'une rupture brutale de socket TCP par le matériel
@@ -221,7 +221,7 @@ async def test_async_request_transparent_reconnect_on_closed_socket() -> None:
 
         # 3. La seconde requête doit ré-authentifier en arrière-plan et retourner la réponse sans lever d'erreur
         resp2 = await client.async_request("GET", "/api/settings")
-        assert resp2.get("battery") == 95
+        assert resp2.get("config_id") == server.config_id
         # Le serveur a comptabilisé exactement 2 handshakes Pair-Verify
         assert server.m1_verify_count == 2
         assert server.m3_verify_count == 2
@@ -273,7 +273,7 @@ async def test_async_request_concurrent_recovery_under_socket_failure() -> None:
         exceptions = [r for r in results if isinstance(r, Exception)]
         assert not exceptions, f"Exceptions levées lors de la salve concurrente: {exceptions}"
         assert len(results) == coro_count
-        assert all(isinstance(r, dict) and r.get("battery") == 95 for r in results)
+        assert all(isinstance(r, dict) and r.get("config_id") == server.config_id for r in results)
 
         # 5. Contrôle d'anti-thundering herd : une unique ré-authentification mutualisée
         assert server.m1_verify_count == 2, (
@@ -427,7 +427,7 @@ async def test_async_request_timeout_recovery() -> None:
 
         # 1. Tentative 0 subit un timeout -> doit reconnecter et réussir sur tentative 1
         resp = await client.async_request("GET", "/api/settings")
-        assert resp.get("battery") == 95
+        assert resp.get("config_id") == server.config_id
         assert client.is_verified is True
         # Une nouvelle négociation Pair-Verify doit avoir eu lieu
         assert server.m1_verify_count == 2
@@ -483,7 +483,7 @@ async def test_async_request_invalid_tag_triggers_auto_reconnect(test_keys: dict
 
         # L'appel doit intercepter InvalidTag, ré-authentifier automatiquement et réussir
         resp = await client.async_request("GET", "/api/settings")
-        assert resp.get("battery") == 95
+        assert resp.get("config_id") == server.config_id
         assert client.is_verified is True
         assert client.session_generation > initial_gen
         assert server.m1_verify_count == 2
@@ -615,7 +615,7 @@ async def test_proactive_session_key_rotation() -> None:
         # Simuler l'atteinte du seuil de requêtes par clé de session
         client._requests_since_verify = client.MAX_REQUESTS_PER_SESSION_KEY
         resp = await client.async_request("GET", "/api/settings")
-        assert resp.get("battery") == 95
+        assert resp.get("config_id") == server.config_id
         assert server.m1_verify_count == 2
         assert client.session_generation > gen_before
         assert client._requests_since_verify == 1

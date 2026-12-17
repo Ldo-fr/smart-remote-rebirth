@@ -229,7 +229,7 @@ class MockSmartRemoteServer:
             st, h, b = await self._handle_lua_setup(method, body, headers)
             return st, {**ver_headers, **h}, b
         elif path.startswith("/api/"):
-            st, h, b = await self._handle_api(path, body, conn_id, writer)
+            st, h, b = await self._handle_api(path, body, conn_id, writer, method)
             return st, {**ver_headers, **h}, b
         return 404, dict(ver_headers), b"Not Found"
 
@@ -415,6 +415,7 @@ class MockSmartRemoteServer:
         body: bytes,
         conn_id: Any,
         writer: asyncio.StreamWriter,
+        method: str = "GET",
     ) -> tuple[int | None, dict[str, str], bytes]:
         # Simulation d'une rupture brutale de socket (Deep Sleep de 60s)
         if self.force_disconnect_next_api:
@@ -450,13 +451,12 @@ class MockSmartRemoteServer:
                 if isinstance(req_data.get("carousel_order"), list):
                     self.carousel_order = list(req_data["carousel_order"])
             sn = getattr(self, "serial_number", "a06fe048b48b260139")
+            # Réponse du vrai firmware v0.76.4 : ni batterie, ni nom, ni modèle ; l'identité matérielle
+            # est dans remotes[0]
             resp_obj = {
-                "battery": 95,
-                "model": "SR1A",
-                "name": "Salon Remote",
-                "serial_number": sn,
-                "mac_address": "38:D7:CA:00:16:5E",
-                "firmware_version": "v0.76.4",
+                "location": {"timezone": "CET-1CEST,M3.5.0/3,M10.5.0/3"},
+                "av_scenes_order": [],
+                "time_convention": "24-hour",
                 "remotes": [
                     {
                         "serial_number": sn,
@@ -466,7 +466,9 @@ class MockSmartRemoteServer:
                     }
                 ],
                 "carousel_order": list(self.carousel_order),
+                "home_scenes_order": [],
                 "config_id": self.config_id,
+                "units": {"temperature": "Farenheit"},
             }
         elif path == "/api/config":
             resp_obj = {"config_id": self.config_id, "config_name": self.config_name, "config_key": self.config_key}
@@ -475,6 +477,20 @@ class MockSmartRemoteServer:
                 {"id": "sevenhugs.control.webhooks", "name": "Webhooks"},
                 {"id": "sevenhugs.control.philips_hue", "name": "Philips Hue"},
             ]
+        elif path == "/api/devices" and method == "GET":
+            # List<DeviceSummary> : appareils regroupés par catégorie
+            by_category: dict[str, list[dict[str, Any]]] = {}
+            for item in self.carousel_order:
+                package_id, _, device_id = str(item.get("id", "")).partition(":")
+                by_category.setdefault(str(item.get("category", "services")), []).append(
+                    {
+                        "package_id": package_id,
+                        "device_id": device_id,
+                        "ui_package_id": item.get("ui_package_id"),
+                        "name": item.get("name"),
+                    }
+                )
+            resp_obj = [{"category": cat, "devices_info": infos} for cat, infos in by_category.items()]
         elif path == "/api/devices":
             resp_obj = {"url": "/api/devices/sevenhugs.control.webhooks/setup"}
         elif path == "/api/custom/widgets":
