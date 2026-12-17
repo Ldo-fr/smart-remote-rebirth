@@ -226,7 +226,7 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 | `binary_sensor` | `connectivity` | `CONNECTIVITY` / `DIAGNOSTIC` | Toujours `available=True`. Indique `on` lorsque la télécommande est connectée ou en veille tolérée (< 3 échecs), et `off` au-delà. Expose l'attribut `consecutive_failures`. |
 | `button` | `force_sync` | `DIAGNOSTIC` (`mdi:sync`) | Force un rafraîchissement immédiat du coordinateur (`async_request_refresh`). |
 | `button` | `ping` | `DIAGNOSTIC` (`mdi:network-outline`) | Émet un `GET /api/hello` chiffré vers la télécommande puis rafraîchit le coordinateur. |
-| `button` | `backup_config` | `DIAGNOSTIC` (`mdi:cloud-download`) | Récupère `GET /api/config` et expose `last_backup_sections` et `last_backup_size` dans ses attributs. |
+| `button` | `backup_config` | `DIAGNOSTIC` (`mdi:cloud-download`) | Récupère `GET /api/config` (`config_id`, `config_name`, `config_key`) et l'enregistre dans un fichier privé de `.storage`, supprimé avec l'intégration. Expose `config_id`, `config_name` et `saved_at` dans ses attributs, jamais la clé. |
 
 > [!NOTE]
 > Aucune plateforme `sensor.py` ni capteur binaire `charging` ne doit être exposé, le firmware `v0.76.4` ne fournissant pas ces métriques sur l'API locale.

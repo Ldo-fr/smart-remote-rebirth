@@ -427,7 +427,7 @@ class SmartRemoteLuaInjector:
                 pin_ha_first=pin_first,
             )
         except Exception as err:
-            _LOGGER.debug("Mise à jour post-sync de carousel_order ignorée : %s", err)
+            _LOGGER.warning("Mise à jour du carrousel après synchronisation impossible : %s", err)
 
     def _finalize_webhook_migration(self) -> None:
         """Après une synchronisation réussie : clôt la migration du webhook et efface la demande de resynchro.

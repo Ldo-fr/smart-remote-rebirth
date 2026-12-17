@@ -132,7 +132,10 @@ async def test_ping_and_backup_buttons(
     await _press(hass, ping)
     await _press(hass, backup)
     await hass.async_block_till_done()
-    assert hass.states.get(backup).attributes["last_backup_sections"] == ["devices", "components", "rooms", "settings"]
+    attributes = hass.states.get(backup).attributes
+    assert attributes["config_id"] == remote.config_id
+    assert attributes["config_name"] == remote.config_name
+    assert remote.config_key not in str(attributes)
 
     await remote.stop()
     with pytest.raises(HomeAssistantError) as ping_error:

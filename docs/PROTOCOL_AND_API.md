@@ -115,7 +115,7 @@ Extraite des interfaces Retrofit `com.sevenhugs.smartremote.swagger.remote.*` et
 | Interface APK | Méthode HTTP | Route | Corps / Réponse & Rôle |
 | :--- | :--- | :--- | :--- |
 | `SrHelloApi` | `GET` | `/api/hello` | Vérification de connectivité |
-| `SrConfigApi` | `GET` | `/api/config` | Renvoie `HomeInfo` (`metadata`, `user`, `smartphone`, `location`, `settings`) |
+| `SrConfigApi` | `GET` | `/api/config` | Renvoie `HomeInfo` (`metadata`, `user`, `smartphone`, `location`, `settings`) d'après l'APK ; le firmware v0.76.4 renvoie `ConfigInfo` (`config_id`, `config_name`, `config_key`) |
 | `SrConfigApi` | `POST` | `/api/config` | Initialise la configuration (`HomeInfo`) |
 | `SrConfigApi` | `PATCH` | `/api/config` | Met à jour les infos du smartphone (`SmartphoneInfo`) |
 | `SrConfigApi` | `PUT` | `/api/config` | Restaure une configuration (`ConfigInfo`: `config_id`, `config_key`, `config_name`) |
@@ -137,7 +137,7 @@ Extraite des interfaces Retrofit `com.sevenhugs.smartremote.swagger.remote.*` et
 | `SrAvSceneApi` | `PUT` | `/api/av-scenes/{id}/sequences/{seq_id}/restore` | Restaure une séquence par défaut |
 | `SrHomeSceneApi` | `GET / POST / PUT / DELETE` | `/api/home-scenes` | Gestion des scènes Smart Home (`HomeScene`) |
 | `SrHomeSceneApi` | `PUT` | `/api/home-scenes/sources/{source}` | Synchronise les scènes d'une source externe |
-| `SrSettingsApi` | `GET / PATCH` | `/api/settings` | Paramètres généraux et ordre d'affichage du carrousel (`carousel_order`) |
+| `SrSettingsApi` | `GET / PATCH` | `/api/settings` | Paramètres généraux et ordre d'affichage du carrousel (`carousel_order`). Un `PATCH` doit rappeler le `config_id` renvoyé par le `GET`, sinon HTTP 400 `{"code":2075406,"message":"Configurations mismatch"}` |
 | `SrRulesApi` | `GET` | `/api/settings/rules` | Règles et limites des séquences (`max_actions_nb=25`, `max_delay_per_action=30000`) |
 | `SrPasscodeApi` | `GET / PUT` | `/api/settings/passcode` | Code de verrouillage parental de la télécommande (`Passcode`) |
 | `SrOsmApi` | `POST` | `/api/osm` | Assistant d'apprentissage/test infrarouge (`Osm`: `category`, `brand`, `location`) |
