@@ -265,3 +265,55 @@ En envoyant des requêtes `POST` en JSON (en clair, avec l'en-tête `Cookie: 7HU
 ### 4.3. Limite connue : format exact des requêtes
 Le format attendu par `setup.lua` pour désigner un élément d'une liste ou remplir un champ n'est pas connu : il était défini par l'application web du CDN, absente de l'APK. `AsyncSmartRemoteClient.build_lua_payload` envoie donc la même valeur sous plusieurs noms de champs (`id`, `item`, `value`, `method`…) et dans plusieurs conteneurs (`values`, `inputs`, `form`…). Cela fonctionne sur le firmware v0.76.4, sans qu'on sache lequel est réellement lu.
 
+
+---
+
+## 5. Écrans natifs du firmware : étude de faisabilité (décembre 2026)
+
+Objectif : savoir si les écrans riches du firmware (variateur et couleurs de `sevenhugs.ui.light`, écrans média) peuvent piloter des entités Home Assistant, au lieu des simples boutons de l'écran Webhooks. Sources : l'APK officiel (`SrDeviceApi`, `SrManifestApi`, `SrDiscoverApi`, modèles `Control7H` et `DeviceInfo`) et les dumps de la télécommande de novembre 2026 (`tools/dumps/`, non versionnés). Rien n'a été envoyé à la télécommande pour cette étude.
+
+### 5.1. Comment un écran est créé
+
+Un écran est un **appareil** composé de deux paquets intégrés au firmware :
+
+- un paquet de contrôle (`package_id`, ex. `sevenhugs.control.hue`) : le pilote Lua qui parle à l'appareil réel ;
+- un paquet d'interface (`ui_package_id`, ex. `sevenhugs.ui.light`) : l'écran affiché.
+
+L'écran ne parle qu'à son paquet de contrôle, qui seul parle au réseau. Il n'existe pas d'écran `sevenhugs.ui.light` « générique » branché sur une URL : pour l'alimenter, il faut un paquet de contrôle qui parle à quelque chose que Home Assistant sait imiter.
+
+Le parcours de l'application officielle :
+
+1. `GET /api/manifests` : liste des paquets de contrôle du firmware (`List<Control7H>`), chacun avec sa méthode de découverte (`discover`) et ses écrans (`uis`) ;
+2. `GET /api/discover` : appareils trouvés par la télécommande elle-même sur le réseau local (SSDP, UDP, nUPnP) ;
+3. `POST /api/devices` avec le `Control7H` choisi : renvoie `{"url": "/api/devices/<package_id>/setup"}` ;
+4. l'assistant Lua de ce paquet (§4.2), comme pour les Webhooks ; pour Hue, c'est là qu'on appuie sur le bouton du pont.
+
+### 5.2. Paquets de contrôle du firmware (v0.76.4)
+
+| Paquet | Type | Découverte | Écran |
+| :--- | :--- | :--- | :--- |
+| `hue` | wifi | SSDP (`SERVER` contient `IpBridge`, cible `urn:schemas-upnp-org:device:basic:1`) ; nUPnP via `meethue.com` | `ui.light` |
+| `lifx` | wifi | UDP broadcast 56700 (protocole LIFX LAN) | `ui.light` |
+| `tplink` | wifi | UDP broadcast 9999 (protocole Kasa chiffré XOR) | `ui.light`, `ui.plug` |
+| `wemo` | wifi | SSDP / DLNA Belkin | `ui.plug` |
+| `roku` | wifi | SSDP (`ST: roku:ecp`) | `ui.roku` (personnalisable) |
+| `kodi` | wifi | SSDP MediaRenderer (`Kodi`) | `ui.kodi` (personnalisable) |
+| `sonos`, `spotify`, `amazon_alexa`, `nest` | cloud | — | services hors ligne depuis la fin du cloud Sevenhugs |
+| `apple_tv`, `android_tv`, `amazon_fire_tv`, `freebox` | wifi | protocoles propriétaires | écrans dédiés |
+| `infrared`, `groups`, `av_scenes`, `webhooks` | — | — | déjà connus |
+| `dummy_light`, `dummy_plug`, `dummy_speaker`, `dummy_tv`, `dummy_ble` | — | aucune | appareils de démonstration, sans réseau : inutilisables |
+
+### 5.3. Verdict
+
+**Pas de voie directe, mais deux voies indirectes prometteuses, qui reposent sur des intégrations officielles de Home Assistant.**
+
+1. **Lumières via `emulated_hue` (le plus prometteur).** Home Assistant sait se faire passer pour un pont Hue v1 et y exposer n'importe quelle lumière, prise ou scène. Sa réponse SSDP correspond exactement à ce que cherche le paquet `hue` : `SERVER: FreeRTOS/6.0.5, UPnP/1.0, IpBridge/1.16.0` et `ST: urn:schemas-upnp-org:device:basic:1`. Il accepte l'appairage sans bouton physique (`POST /api` renvoie toujours un nom d'utilisateur). Les lumières Home Assistant apparaîtraient alors comme des lumières Hue, avec le vrai écran lumière : allumage, variateur, couleur ou température selon l'entité, et l'état réel affiché.
+   - Prérequis probable : `emulated_hue` à l'écoute sur le **port 80** (les ponts Hue n'utilisent que ce port, et la sonde nUPnP du paquet est codée sur `:80`). Sur Home Assistant OS, ce port est libre sauf si un module complémentaire l'occupe.
+   - Inconnues, à vérifier sur la télécommande : le pilote Lua accepte-t-il un second pont à côté d'un vrai pont Hue (la télécommande de test en a déjà un, avec 8 lumières) ? Utilise-t-il des points d'API v1 qu'`emulated_hue` ne fournit pas ?
+2. **Commandes média via `emulated_roku`.** Home Assistant sait se faire passer pour un Roku (protocole ECP) : chaque touche reçue déclenche un événement `roku_command` utilisable dans les automatisations. Le paquet `roku` le découvrirait par SSDP (`ST: roku:ecp`), et son écran est personnalisable avec la grille 6×12 déjà prise en charge par l'intégration. On obtiendrait un écran de télécommande média (flèches, lecture, volume…) dont chaque touche pilote ce qu'on veut dans Home Assistant, sans écran d'état.
+
+Écartés : `lifx` et `tplink` (aucune émulation dans Home Assistant, protocoles UDP à réimplémenter), `kodi` (il faudrait imiter l'API JSON-RPC de Kodi), les paquets `dummy_*` (aucun réseau) et les paquets cloud.
+
+### 5.4. Ce que l'intégration aurait à faire
+
+Rien côté émulation : `emulated_hue` et `emulated_roku` font partie de Home Assistant. L'intégration ajouterait un parcours d'ajout, sur le modèle des Webhooks : `GET /api/discover`, choix du pont ou du Roku émulé, `POST /api/devices`, puis l'assistant Lua du paquet. La première étape est un essai manuel sur la télécommande : activer `emulated_hue` sur le port 80, vérifier que `GET /api/discover` le trouve, puis dérouler l'assistant `sevenhugs.control.hue`.
