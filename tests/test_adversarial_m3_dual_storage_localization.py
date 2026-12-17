@@ -174,12 +174,11 @@ class TestLocalizationValidationAndInterpolation(UnittestAssertions):
         test_vars = {
             "sn": "a06fe048b48b260139",
             "host": "192.168.1.42",
-            "device_name": "Bose SOLO5",
+            "screen_name": "Bose SOLO5",
             # Placeholders des messages d'erreur (section exceptions)
             "error": "timeout",
             "entry_id": "01J0ABCDEF",
             "entry_ids": "01J0ABCDEF, 01J0GHIJKL",
-            "device": "Bose SOLO5",
         }
 
         for fname, doc in (("strings.json", self.strings), ("en.json", self.en), ("fr.json", self.fr)):

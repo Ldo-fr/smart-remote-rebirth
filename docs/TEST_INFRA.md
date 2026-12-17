@@ -32,11 +32,11 @@ gestionnaire de flux, registres d'appareils et d'entités, pile HTTP, registre d
 | `test_options_flow.py` | Menu, enregistrement des options avec rechargement, bornes de l'intervalle, suppression d'appareils (option ponctuelle) |
 | `test_webhook.py` | Boucle complète (options → boutons poussés sur la télécommande → appui → service), refus par défaut, entités exposées, domaines et actions autorisés, variantes de payload, erreurs 400 / 403 / 405, identifiant secret, réveil du coordinateur |
 | `test_webhook_migration.py` | Ancienne URL de webhook servie jusqu'au remplacement des boutons, avec les mêmes contrôles |
-| `test_services.py` | Services disponibles sans télécommande, carrousel, interface personnalisée, validation des paramètres, erreurs traduites, `entry_id` requis avec plusieurs télécommandes |
+| `test_services.py` | Services disponibles sans télécommande, carrousel, services de grilles retirés, validation des paramètres, erreurs traduites, `entry_id` requis avec plusieurs télécommandes |
 | `test_diagnostics.py` | Diagnostics téléchargeables, sans aucun secret |
 | `test_dynamic_api_version.py` | Négociation de la version d'API avec les anciens firmwares |
 | `test_real_remote_behaviour.py` | Comportements relevés sur une vraie télécommande : `config_id` exigé pour modifier le carrousel, écrans renommés par leur appareil (`PUT /api/devices`), refus sans reconnexion, sauvegarde de la configuration conservée au rechargement et supprimée avec l'intégration |
-| `test_screens_backup.py` | Sauvegarde du carrousel et des grilles 6x12 par le bouton, restauration par `restore_screens` (ordre, noms, visibilité, grilles), écrans disparus depuis la sauvegarde, absence de sauvegarde, erreurs traduites |
+| `test_screens_backup.py` | Sauvegarde du carrousel par le bouton, restauration par `restore_screens` (ordre, noms, visibilité), sauvegarde 0.11 avec grilles, écrans disparus depuis la sauvegarde, absence de sauvegarde, erreurs traduites |
 | `test_unchanged_button_sync.py` | Envoi des boutons au démarrage : sauté si rien n'a changé (empreinte), refait si les boutons, le titre ou l'écran Home Assistant ont changé ou disparu, ou si la resynchronisation est demandée ; attente du démarrage complet de HA ; raison de l'envoi journalisée |
 | `test_translations.py` | Chaque erreur levée a son message, avec les bons placeholders, en anglais et en français ; mêmes clés dans toutes les langues ; chaque bouton a son icône dans `icons.json` |
 
@@ -49,7 +49,7 @@ services et la pile HTTP plutôt que d'appeler les fonctions de l'intégration d
   `test_adversarial_timeouts.py`, `test_client_error_paths.py` (réponses invalides, refus et erreurs
   réseau rejoués par une session HTTP scriptée) ;
 - logique de l'intégration : `test_coordinator.py`, `test_entities.py`, `test_lua_injector.py`,
-  `test_custom_ui_and_carousel.py`, `test_custom_ui_validation.py`, `test_one_shot_options_and_services.py`, `test_lifecycle_m3.py` ;
+  `test_carousel.py` (fusion du carrousel, renommage et masquage d'un écran dans les options), `test_one_shot_options_and_services.py`, `test_lifecycle_m3.py` ;
 - cas limites (fuzzing, concurrence) : les fichiers `test_adversarial_*`.
 
 Beaucoup de ces tests viennent de l'ancienne suite `unittest`. Ce sont des classes pytest qui

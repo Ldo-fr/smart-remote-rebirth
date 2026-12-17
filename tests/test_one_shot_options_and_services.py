@@ -51,23 +51,20 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_TRIGGER_RESYNC,
     CONF_WEBHOOK_ID,
     DOMAIN,
-    SERVICE_RESTORE_CUSTOM_UI_LAYOUT,
+    SERVICE_RESTORE_SCREENS,
     SERVICE_SET_CAROUSEL_ORDER,
-    SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
 from custom_components.smart_remote_rebirth.entry_updates import async_clear_one_shot_options
 from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from custom_components.smart_remote_rebirth.services import (
-    RESTORE_CUSTOM_UI_LAYOUT_SCHEMA,
     SET_CAROUSEL_ORDER_SCHEMA,
-    SET_CUSTOM_UI_LAYOUT_SCHEMA,
 )
 from tests.conftest import setup_via_ha, unload_via_ha
 from tests.mock_remote import MockSmartRemoteServer
 from tests.unittest_compat import UnittestAssertions
 
 PANASONIC_ID = "sevenhugs.control.infrared:osm_T3825_31572c5c"
-SERVICES = (SERVICE_SET_CAROUSEL_ORDER, SERVICE_SET_CUSTOM_UI_LAYOUT, SERVICE_RESTORE_CUSTOM_UI_LAYOUT)
+SERVICES = (SERVICE_SET_CAROUSEL_ORDER, SERVICE_RESTORE_SCREENS)
 
 
 def _make_entry(server: MockSmartRemoteServer, entry_id: str, options: dict[str, Any]) -> ConfigEntry:
@@ -223,22 +220,6 @@ class TestServiceSchemas(UnittestAssertions):
         for invalid in ({"items": "Panasonic TV"}, {"items": [42]}, {"items": [{"name": "sans id"}]}, {"pin_ha_first": "peut-être"}):
             with self.subTest(invalid=invalid), self.assertRaises(vol.Invalid):
                 SET_CAROUSEL_ORDER_SCHEMA(invalid)
-
-    def test_custom_ui_schemas_require_device(self) -> None:
-        for schema in (SET_CUSTOM_UI_LAYOUT_SCHEMA, RESTORE_CUSTOM_UI_LAYOUT_SCHEMA):
-            with self.subTest(schema=schema):
-                self.assertEqual(schema({"device": " Bose "})["device"], "Bose")
-                self.assertEqual(schema({"component_id": "pkg:dev"})["device"], "pkg:dev")
-                with self.assertRaises(vol.Invalid):
-                    schema({})
-                with self.assertRaises(vol.Invalid):
-                    schema({"device": "   "})
-
-    def test_set_custom_ui_layout_schema_types(self) -> None:
-        with self.assertRaises(vol.Invalid):
-            SET_CUSTOM_UI_LAYOUT_SCHEMA({"device": "Bose", "widgets": {"type": "button"}})
-        with self.assertRaises(vol.Invalid):
-            SET_CUSTOM_UI_LAYOUT_SCHEMA({"device": "Bose", "raw_layout": ["pas", "un", "objet"]})
 
 
 class TestServiceRegistrationAndTargeting(UnittestAssertions):

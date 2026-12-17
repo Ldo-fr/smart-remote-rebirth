@@ -269,23 +269,6 @@ class TestRemoteItems:
         assert await client.async_delete_remote_items(["pkg:tv"]) == 0
 
 
-class TestCustomUi:
-    async def test_widget_catalogue_must_be_a_list(self) -> None:
-        client = make_client()
-        client.async_request = route({("GET", "/api/custom/widgets"): {"oops": 1}})  # type: ignore[method-assign]
-        assert await client.async_get_custom_widgets() == []
-
-    async def test_custom_ui_must_be_an_object(self) -> None:
-        client = make_client()
-        client.async_request = route({("GET", "/api/custom/pkg:tv"): ["oops"]})  # type: ignore[method-assign]
-        with pytest.raises(SmartRemoteConnectionError, match="Réponse invalide"):
-            await client.async_get_custom_ui("pkg:tv")
-
-    async def test_custom_ui_payload_must_be_an_object(self) -> None:
-        with pytest.raises(ValueError, match="dictionnaire"):
-            await make_client().async_set_custom_ui("pkg:tv", ["oops"])  # type: ignore[arg-type]
-
-
 class TestScreensBackup:
     async def test_export_needs_the_carousel(self) -> None:
         client = make_client()
@@ -293,22 +276,17 @@ class TestScreensBackup:
         with pytest.raises(SmartRemoteConnectionError, match="carousel_order"):
             await client.async_export_screens()
 
-    async def test_export_skips_unreadable_grids(self) -> None:
+    async def test_export_keeps_only_screens_with_an_id(self) -> None:
         client = make_client()
         client.async_request = route({  # type: ignore[method-assign]
             ("GET", "/api/settings"): {"carousel_order": [
                 {"id": "pkg:tv", "name": "TV"},
-                {"id": "sevenhugs.control.groups:g1", "name": "Salon"},
-                {"id": "pkg:radio"},
+                {"name": "no id"},
                 "garbage",
             ]},
-            ("GET", "/api/custom/pkg:tv"): {"layout": {"fragments": []}},
-            ("GET", "/api/custom/sevenhugs.control.groups:g1"): SmartRemoteConnectionError("no grid"),
-            ("GET", "/api/custom/pkg:radio"): {"no": "layout"},
         })
         exported = await client.async_export_screens()
-        assert [item["id"] for item in exported["carousel_order"]] == ["pkg:tv", "sevenhugs.control.groups:g1", "pkg:radio"]
-        assert list(exported["custom_ui"]) == ["pkg:tv"]
+        assert exported == {"carousel_order": [{"id": "pkg:tv", "name": "TV"}]}
 
     async def test_restore_keeps_current_names_when_the_backup_has_none(self) -> None:
         client = make_client()
@@ -321,16 +299,17 @@ class TestScreensBackup:
 
         client.async_update_carousel_order = update  # type: ignore[method-assign]
         result = await client.async_restore_screens(
-            {"carousel_order": [{"id": "pkg:tv"}, "garbage"], "custom_ui": {"pkg:tv": "garbage"}}
+            # Sauvegarde antérieure à la 0.12 : ses grilles 6x12 sont ignorées
+            {"carousel_order": [{"id": "pkg:tv"}, "garbage"], "custom_ui": {"pkg:tv": {"customized": True}}}
         )
         assert orders == [[{"id": "pkg:tv", "hidden": False}]]
-        assert result == {"screens": 1, "layouts": 0, "missing": [], "webhook_screen_name": None}
+        assert result == {"screens": 1, "missing": [], "webhook_screen_name": None}
 
     async def test_restore_with_nothing_left_on_the_remote(self) -> None:
         client = make_client()
         client.async_request = route({("GET", "/api/settings"): None})  # type: ignore[method-assign]
-        result = await client.async_restore_screens({"carousel_order": [{"id": "pkg:tv"}], "custom_ui": {}})
-        assert result == {"screens": 0, "layouts": 0, "missing": ["pkg:tv"], "webhook_screen_name": None}
+        result = await client.async_restore_screens({"carousel_order": [{"id": "pkg:tv"}]})
+        assert result == {"screens": 0, "missing": ["pkg:tv"], "webhook_screen_name": None}
 
     async def test_restore_finds_the_recreated_home_assistant_screen(self) -> None:
         client = make_client()
@@ -346,7 +325,6 @@ class TestScreensBackup:
         client.async_update_carousel_order = update  # type: ignore[method-assign]
         result = await client.async_restore_screens({
             "carousel_order": [{"id": "sevenhugs.control.webhooks:old", "name": " Maison "}, {"id": "pkg:tv"}],
-            "custom_ui": {},
         })
         assert orders == [[
             {"id": "sevenhugs.control.webhooks:new", "hidden": False, "name": " Maison "},

@@ -59,27 +59,10 @@
     "step": {
       "init": {
         "title": "Configuration de la Smart Remote",
-        "description": "Choisissez une action ou cliquez directement sur un appareil pour personnaliser son écran tactile (grille 6x12) :",
-        "data": {
-          "entities": "Éléments installés sur la télécommande (boutons 🏠 & écrans 📟)",
-          "customize_device": "Personnaliser l'écran et la grille 6x12 d'un appareil (optionnel)",
-          "delete_devices": "Appareils de la télécommande à supprimer définitivement",
-          "trigger_resync": "Déclencher la resynchronisation immédiate vers la télécommande",
-          "polling_interval": "Intervalle de rafraîchissement (secondes)",
-          "auto_sync_webhooks": "Synchronisation automatique des webhooks",
-          "timeout": "Délai d'attente des requêtes (secondes)"
-        },
-        "sections": {
-          "advanced_settings": {
-            "name": "Paramètres avancés",
-            "description": "Réglages techniques de communication avec la télécommande.",
-            "data": {
-              "webhook_screen_name": "Titre de l'écran Home Assistant sur la télécommande",
-              "pin_ha_first": "Épingler l'écran Home Assistant en 1ère position du carrousel",
-              "polling_interval": "Intervalle de rafraîchissement (secondes)",
-              "timeout": "Délai d'attente des requêtes (secondes)"
-            }
-          }
+        "description": "Que voulez-vous modifier ?",
+        "menu_options": {
+          "carousel": "🏠 Carrousel & entités Home Assistant",
+          "screen": "✏️ Renommer ou masquer un écran"
         }
       },
       "carousel": {
@@ -101,18 +84,27 @@
           }
         }
       },
-      "custom_ui": {
-        "title": "Personnaliser l'écran ({device_name})",
-        "description": "Configurez la grille tactile 6x12, le titre et la visibilité de {device_name}. Assurez-vous que l'écran de votre télécommande est allumé avant de valider.",
+      "screen": {
+        "title": "Renommer ou masquer un écran",
+        "description": "Choisissez l'écran de la télécommande à modifier. Le titre de l'écran Home Assistant se règle dans **Carrousel & entités Home Assistant**, sous Paramètres avancés.",
         "data": {
-          "custom_ui_action": "Action",
-          "screen_title": "Titre de l'écran dans le carrousel",
-          "screen_hidden": "Masquer cet écran du carrousel",
-          "top_key": "Bouton tout en haut de l'écran (ex. Power)",
-          "main_widget": "Grand bloc central (6x6 / 6x8)",
-          "button_keys": "Boutons 2x2 additionnels (placés automatiquement par lignes de 3)"
+          "screen": "Écran"
+        }
+      },
+      "screen_edit": {
+        "title": "Écran « {screen_name} »",
+        "description": "Assurez-vous que la télécommande est réveillée (prenez-la en main) avant de valider. Renommer un écran renomme aussi son appareil sur la télécommande.",
+        "data": {
+          "name": "Nom de l'écran",
+          "hidden": "Masquer cet écran du carrousel"
         }
       }
+    },
+    "error": {
+      "cannot_connect": "La télécommande n'a pas répondu. Prenez-la en main pour la réveiller, puis réessayez."
+    },
+    "abort": {
+      "no_screens": "Aucun écran à renommer : la télécommande n'a pas encore été lue, ou elle n'a que l'écran Home Assistant. Réveillez-la puis réessayez."
     }
   },
   "entity": {
@@ -169,12 +161,6 @@
     },
     "carousel_update_failed": {
       "message": "Échec de la mise à jour du carrousel Smart Remote : {error}"
-    },
-    "custom_ui_failed": {
-      "message": "Échec de la configuration Custom UI 6x12 pour {device} : {error}"
-    },
-    "custom_ui_restore_failed": {
-      "message": "Échec de la restauration Custom UI pour {device} : {error}"
     },
     "backup_invalid": {
       "message": "La Smart Remote n'a renvoyé aucune configuration à sauvegarder"
