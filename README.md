@@ -109,15 +109,14 @@ Once the integration is installed and Home Assistant has restarted:
 
 Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integration card in **Settings > Devices & Services**, then choose:
 
-1. **🏠 Home Assistant screens**: the list of your Home Assistant screens with their number of buttons. Pick one to change it, or **➕ Add a screen**:
-   - **Name**: the title shown on the remote (for example `Living room`, `Bedroom`);
-   - **Entities**: the Home Assistant entities (`light`, `switch`, `scene`, `script`, `media_player`, etc.) shown as buttons on this screen. Drag them to change the order of the buttons;
-   - **Delete this screen**: removes it from the remote.
+1. **📋 Screens**: every screen of the remote in one list, in carousel order:
+   - drag the `⠿` handle of a line to move the screen in the carousel;
+   - click the ✏️ pencil to change a screen: its **Name**, its **Buttons (entities)** (`light`, `switch`, `scene`, `script`, `media_player`, etc., dragged into the order of the buttons) and **Hide from the carousel**. Buttons only apply to Home Assistant screens; the other lines are devices of the remote (TV, sound bar…), which can only be renamed or hidden;
+   - click the 🗑 bin to delete a screen. Deleting a device removes it from the remote for good;
+   - **Add** creates a new Home Assistant screen.
 
-   Only the screens you changed are pushed again to the remote. A new screen goes to the end of the carousel.
-2. **↕️ Screen order**: drag the `🏠` (Home Assistant) and `📟` (other devices of the remote) chips to change the carousel order. Click `✕` on a `📟` chip to permanently delete that device; a Home Assistant screen is deleted from its own form instead.
-3. **✏️ Rename or hide a screen**: pick a `📟` screen of the remote, then change its name or hide it from the carousel. Wake the remote (pick it up) before submitting.
-4. **⚙️ Advanced settings**: polling interval and timeout. Saving them also pushes all the Home Assistant screens again.
+   Nothing changes on the remote until you **Submit**. Only the Home Assistant screens whose buttons changed are pushed again. Wake the remote (pick it up) before submitting a renamed or hidden device.
+2. **⚙️ Advanced settings**: polling interval and timeout. Saving them also pushes all the Home Assistant screens again.
 
 Automations can also use these actions (**Developer Tools > Actions**):
 - `smart_remote_rebirth.set_carousel_order`: reorder, rename or hide screens;
@@ -135,7 +134,7 @@ With several Smart Remotes, these actions require the `entry_id` field (the **Sm
 ## 💾 Backing Up & Restoring Screens
 
 1. Press the **Backup configuration** button on the device page. Home Assistant saves the carousel (order, screen names, hidden screens). Its attributes show when it was taken and how many screens it holds. Each press replaces the previous backup.
-2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel. Home Assistant screens are found by their name, even though each one is recreated when its buttons are pushed again. Their names are not changed by a restore: they come from **⚙️ Configure > 🏠 Home Assistant screens**.
+2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel. Home Assistant screens are found by their name, even though each one is recreated when its buttons are pushed again. Their names are not changed by a restore: they come from **⚙️ Configure > 📋 Screens**.
 
 > [!NOTE]
 > The backup covers what the integration can write back. It does **not** contain the devices themselves or their infrared codes, and it only applies to devices still on the remote: a device deleted and added again usually gets a new identifier, so a factory reset cannot be undone this way. The official app relinked a reset remote to its configuration through the Sevenhugs cloud, which no longer exists.
@@ -222,7 +221,7 @@ automation:
 
 ## 🗑️ Removing the Integration
 
-1. *(Optional)* Open **⚙️ Configure > 🏠 Home Assistant screens** and delete each screen to remove it from the remote. Otherwise they stay in the carousel, but their buttons stop working once the integration is removed.
+1. *(Optional)* Open **⚙️ Configure > 📋 Screens** and delete each Home Assistant screen to remove it from the remote. Otherwise they stay in the carousel, but their buttons stop working once the integration is removed.
 2. In **Settings > Devices & Services**, open the **Smart Remote Rebirth** card, click the **⋮** menu of the remote and select **Delete**. The webhook, the entities and the saved configuration backup are deleted with it.
 3. To uninstall the files as well: in **HACS**, open **Smart Remote Rebirth**, click **⋮ > Remove**, then restart Home Assistant. With a manual installation, delete the `custom_components/smart_remote_rebirth` folder and restart.
 

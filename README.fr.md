@@ -109,15 +109,14 @@ Une fois l'intégration installée et Home Assistant redémarré :
 
 Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Rebirth** dans **Paramètres > Appareils et services**, puis choisissez :
 
-1. **🏠 Écrans Home Assistant** : la liste de vos écrans Home Assistant avec leur nombre de boutons. Choisissez-en un pour le modifier, ou **➕ Ajouter un écran** :
-   - **Nom** : le titre affiché sur la télécommande (par exemple `Salon`, `Chambre`) ;
-   - **Entités** : les entités Home Assistant (`light`, `switch`, `scene`, `script`, `media_player`, etc.) affichées comme boutons sur cet écran. Faites-les glisser pour changer l'ordre des boutons ;
-   - **Supprimer cet écran** : le retire de la télécommande.
+1. **📋 Écrans** : tous les écrans de la télécommande dans une seule liste, dans l'ordre du carrousel :
+   - faites glisser la poignée `⠿` d'une ligne pour déplacer l'écran dans le carrousel ;
+   - cliquez sur le crayon ✏️ pour modifier un écran : son **Nom**, ses **Boutons (entités)** (`light`, `switch`, `scene`, `script`, `media_player`, etc., glissés dans l'ordre des boutons) et **Masquer du carrousel**. Les boutons ne concernent que les écrans Home Assistant ; les autres lignes sont des appareils de la télécommande (TV, barre de son…), qu'on peut seulement renommer ou masquer ;
+   - cliquez sur la corbeille 🗑 pour supprimer un écran. Supprimer un appareil le retire définitivement de la télécommande ;
+   - **Ajouter** crée un nouvel écran Home Assistant.
 
-   Seuls les écrans modifiés sont renvoyés à la télécommande. Un nouvel écran se place à la fin du carrousel.
-2. **↕️ Ordre des écrans** : faites glisser les pastilles `🏠` (Home Assistant) et `📟` (autres appareils de la télécommande) pour changer l'ordre du carrousel. Cliquez sur `✕` sur une pastille `📟` pour supprimer définitivement l'appareil ; un écran Home Assistant se supprime depuis son propre formulaire.
-3. **✏️ Renommer ou masquer un écran** : choisissez un écran `📟` de la télécommande, puis changez son nom ou masquez-le du carrousel. Réveillez la télécommande (prenez-la en main) avant de valider.
-4. **⚙️ Paramètres avancés** : intervalle de rafraîchissement et délai d'attente. Les enregistrer renvoie aussi tous les écrans Home Assistant.
+   Rien ne change sur la télécommande avant de **Valider**. Seuls les écrans Home Assistant dont les boutons ont changé sont renvoyés. Réveillez la télécommande (prenez-la en main) avant de valider un appareil renommé ou masqué.
+2. **⚙️ Paramètres avancés** : intervalle de rafraîchissement et délai d'attente. Les enregistrer renvoie aussi tous les écrans Home Assistant.
 
 Les automatisations peuvent aussi utiliser ces actions (**Outils de développement > Actions**) :
 - `smart_remote_rebirth.set_carousel_order` : réordonner, renommer ou masquer des écrans ;
@@ -135,7 +134,7 @@ Avec plusieurs Smart Remote, ces actions exigent le champ `entry_id` (le sélect
 ## 💾 Sauvegarder et restaurer les écrans
 
 1. Appuyez sur le bouton **Sauvegarder la configuration** de la page de l'appareil. Home Assistant enregistre le carrousel (ordre, noms des écrans, écrans masqués). Ses attributs indiquent la date de la sauvegarde et le nombre d'écrans qu'elle contient. Chaque appui remplace la sauvegarde précédente.
-2. Pour remettre les écrans, par exemple après une mauvaise manipulation, appelez l'action `smart_remote_rebirth.restore_screens` (**Outils de développement > Actions**). Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse ; ceux ajoutés depuis restent à la fin du carrousel. Les écrans Home Assistant sont retrouvés par leur nom, bien que chacun soit recréé quand ses boutons sont renvoyés. La restauration ne change pas leurs noms : ils viennent de **⚙️ Configurer > 🏠 Écrans Home Assistant**.
+2. Pour remettre les écrans, par exemple après une mauvaise manipulation, appelez l'action `smart_remote_rebirth.restore_screens` (**Outils de développement > Actions**). Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse ; ceux ajoutés depuis restent à la fin du carrousel. Les écrans Home Assistant sont retrouvés par leur nom, bien que chacun soit recréé quand ses boutons sont renvoyés. La restauration ne change pas leurs noms : ils viennent de **⚙️ Configurer > 📋 Écrans**.
 
 > [!NOTE]
 > La sauvegarde couvre ce que l'intégration sait réécrire. Elle ne contient **pas** les appareils eux-mêmes ni leurs codes infrarouges, et ne s'applique qu'aux appareils encore présents sur la télécommande : un appareil supprimé puis rajouté reçoit en général un nouvel identifiant, donc une réinitialisation ne se rattrape pas ainsi. L'application officielle rattachait une télécommande réinitialisée à sa configuration par le cloud Sevenhugs, qui n'existe plus.
@@ -222,7 +221,7 @@ automation:
 
 ## 🗑️ Supprimer l'intégration
 
-1. *(Facultatif)* Ouvrez **⚙️ Configurer > 🏠 Écrans Home Assistant** et supprimez chaque écran pour le retirer de la télécommande. Sinon ils restent dans le carrousel, mais leurs boutons ne répondent plus une fois l'intégration supprimée.
+1. *(Facultatif)* Ouvrez **⚙️ Configurer > 📋 Écrans** et supprimez chaque écran Home Assistant pour le retirer de la télécommande. Sinon ils restent dans le carrousel, mais leurs boutons ne répondent plus une fois l'intégration supprimée.
 2. Dans **Paramètres > Appareils et services**, ouvrez la carte **Smart Remote Rebirth**, cliquez sur le menu **⋮** de la télécommande puis sur **Supprimer**. Le webhook, les entités et la sauvegarde de configuration sont supprimés avec elle.
 3. Pour désinstaller aussi les fichiers : dans **HACS**, ouvrez **Smart Remote Rebirth**, cliquez sur **⋮ > Supprimer**, puis redémarrez Home Assistant. En installation manuelle, supprimez le dossier `custom_components/smart_remote_rebirth` et redémarrez.
 

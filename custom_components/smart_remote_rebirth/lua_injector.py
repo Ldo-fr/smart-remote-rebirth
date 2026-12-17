@@ -367,7 +367,7 @@ class SmartRemoteLuaInjector:
         """Empreinte de ce qui est appliqué au carrousel après les envois : noms et ordre des écrans."""
         options = self.entry.options
         payload = {
-            "screens": [(s["id"], s["name"]) for s in get_screens(options)],
+            "screens": [(s["id"], s["name"], s["hidden"]) for s in get_screens(options)],
             "carousel_order": options.get(CONF_CAROUSEL_ORDER),
         }
         encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
