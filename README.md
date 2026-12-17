@@ -131,7 +131,7 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
 ## 💾 Backing Up & Restoring Screens
 
 1. Press the **Backup configuration** button on the device page. Home Assistant saves the carousel (order, screen names, hidden screens) and the 6x12 grid of each device. Its attributes show when it was taken and how many screens and grids it holds. Each press replaces the previous backup.
-2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel.
+2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel. The Home Assistant screen is found even though it is recreated each time the buttons are pushed, and its title setting (**⚙️ Configure > Advanced settings**) takes back the saved name.
 
 > [!NOTE]
 > The backup covers what the integration can write back. It does **not** contain the devices themselves or their infrared codes, and it only applies to devices still on the remote: a device deleted and added again usually gets a new identifier, so a factory reset cannot be undone this way. The official app relinked a reset remote to its configuration through the Sevenhugs cloud, which no longer exists.

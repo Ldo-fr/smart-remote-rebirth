@@ -325,10 +325,33 @@ class TestScreensBackup:
             {"carousel_order": [{"id": "pkg:tv"}, "garbage"], "custom_ui": {"pkg:tv": "garbage"}}
         )
         assert orders == [[{"id": "pkg:tv", "hidden": False}]]
-        assert result == {"screens": 1, "layouts": 0, "missing": []}
+        assert result == {"screens": 1, "layouts": 0, "missing": [], "webhook_screen_name": None}
 
     async def test_restore_with_nothing_left_on_the_remote(self) -> None:
         client = make_client()
         client.async_request = route({("GET", "/api/settings"): None})  # type: ignore[method-assign]
         result = await client.async_restore_screens({"carousel_order": [{"id": "pkg:tv"}], "custom_ui": {}})
-        assert result == {"screens": 0, "layouts": 0, "missing": ["pkg:tv"]}
+        assert result == {"screens": 0, "layouts": 0, "missing": ["pkg:tv"], "webhook_screen_name": None}
+
+    async def test_restore_finds_the_recreated_home_assistant_screen(self) -> None:
+        client = make_client()
+        client.async_request = route({  # type: ignore[method-assign]
+            ("GET", "/api/settings"): {"carousel_order": [{"id": "pkg:tv"}, {"id": "sevenhugs.control.webhooks:new"}]},
+        })
+        orders: list[Any] = []
+
+        async def update(items: Any, **kwargs: Any) -> list[Any]:
+            orders.append(items)
+            return []
+
+        client.async_update_carousel_order = update  # type: ignore[method-assign]
+        result = await client.async_restore_screens({
+            "carousel_order": [{"id": "sevenhugs.control.webhooks:old", "name": " Maison "}, {"id": "pkg:tv"}],
+            "custom_ui": {},
+        })
+        assert orders == [[
+            {"id": "sevenhugs.control.webhooks:new", "hidden": False, "name": " Maison "},
+            {"id": "pkg:tv", "hidden": False},
+        ]]
+        assert result["missing"] == []
+        assert result["webhook_screen_name"] == "Maison"
