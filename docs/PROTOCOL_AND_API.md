@@ -2,11 +2,18 @@
 
 Ce document rassemble l'ensemble des découvertes issues de la rétro-ingénierie réseau et logicielle de la **Sevenhugs Smart Remote** (modèle `SR1A`, firmware `0.76.4-19.6.3-ae`) et de l'application Android officielle (`com.sevenhugs.smartremote` v1.13.3).
 
+**Sources.** Chaque information vient de l'une de ces trois sources, indiquée quand ce n'est pas évident :
+- **APK** : code décompilé de l'application officielle (interfaces Retrofit `com.sevenhugs.smartremote.swagger.remote.Sr*Api`, modèles Moshi, intercepteurs OkHttp `com.sevenhugs.smartremote.business.api.*`). Les routes, méthodes HTTP, noms de champs JSON et types de réponse en sont tirés.
+- **Appareil** : comportement constaté sur une vraie télécommande (firmware v0.76.4) par l'intégration.
+- **Déduit** : hypothèse cohérente avec les deux, mais pas vérifiée.
+
+Le moteur d'assistants Lua (section 4) n'est **pas** dans l'APK : son interface web était servie par un CDN Sevenhugs aujourd'hui éteint. Tout ce qui le concerne a été établi en interrogeant la télécommande.
+
 ---
 
 ## 1. Découverte réseau mDNS (`Bonjour / Zeroconf`)
 
-La télécommande annonce un service HTTP sur le port TCP `80` sous le type `_smart_remote._tcp.local.` :
+La télécommande annonce un service HTTP sur le port TCP `80` sous le type `_smart_remote._tcp.local.` (clés TXT relevées sur le réseau ; l'application officielle ne les lit pas : elle identifie la télécommande en appelant `GET /api/hello`) :
 
 | Clé TXT | Exemple de valeur | Signification |
 | :--- | :--- | :--- |
@@ -26,17 +33,20 @@ La télécommande annonce un service HTTP sur le port TCP `80` sous le type `_sm
 
 La Smart Remote utilise une variante du **HomeKit Accessory Protocol (HAP)** sur HTTP standard (`port 80`), avec encodage **TLV8** (`Content-Type: application/pairing+tlv8`).
 
-### 2.1. En-têtes HTTP obligatoires (`HeaderInterceptor`)
-L'analyse de la classe `com.sevenhugs.smartremote.business.api.HeaderInterceptor` dans `classes2.dex` révèle que chaque requête vers la télécommande doit comporter :
+Toute cette section est vérifiée sur l'appareil : l'intégration s'appaire et ouvre ses sessions avec exactement ces paramètres.
+
+### 2.1. En-têtes HTTP obligatoires
+L'application officielle ajoute à **chaque** requête vers la télécommande (APK) :
 ```http
-X-UUID: <controller_id_uuid>
+X-UUID: <controller_id>
 X-Version: 31
 X-Min-Version: 24
-Connection: Keep-Alive
 ```
-- `X-Version: 31` correspond à `api_version = 31` du firmware `0.76.4` (avec `X-Min-Version: 24`).
-- **Négociation dynamique (anciens firmwares, ex. API `v21` / min `17`)** : la télécommande renvoie ses propres en-têtes `X-Version` et `X-Min-Version` dans chaque réponse HTTP et rejette en `HTTP 403` toute requête dont `X-Min-Version` dépasse sa propre version d'API. `AsyncSmartRemoteClient` et `SmartRemoteConfigFlow` lisent automatiquement ces en-têtes (y compris sur une réponse `403` ou `404` sur `/api/hello`) pour s'adapter dynamiquement aux anciens firmwares.
-- `X-UUID` doit contenir l'identifiant du contrôleur (`controller_id`) enregistré lors de l'étape `M5` de `Pair-Setup`.
+- `X-UUID` est ajouté par `CryptoInterceptor` sur toutes les requêtes, y compris `/pair-setup` et `/pair-verify`. Il contient l'identifiant du contrôleur (`controller_id`) enregistré lors de l'étape `M5` de `Pair-Setup`.
+- `X-Version` / `X-Min-Version` sont ajoutés par `CheckApiInterceptor`, qui lit en retour les mêmes en-têtes dans la réponse de la télécommande. L'application exige une mise à jour d'elle-même si la télécommande annonce `X-Min-Version` > 31, et une mise à jour de la télécommande si celle-ci annonce `X-Version` < 24.
+- `X-Version: 31` correspond à `api_version = 31` du firmware `0.76.4` (avec `min_api_version = 24`), valeurs que la télécommande renvoie aussi dans `RemoteInfo` (`GET /api/hello`).
+- **Anciens firmwares (ex. API `21` / min `17`)** (appareil) : la télécommande rejette en `HTTP 403` toute requête dont `X-Min-Version` dépasse sa propre version d'API. `AsyncSmartRemoteClient` et `SmartRemoteConfigFlow` lisent ses en-têtes (y compris sur une réponse `403` ou `404` sur `/api/hello`) et abaissent les leurs en conséquence.
+- `Connection: Keep-Alive` n'est pas exigé par l'APK (OkHttp réutilise les connexions de lui-même) mais il l'est par `/pair-verify` (section 2.3).
 
 ### 2.2. `POST /pair-setup` (Jumelage initial avec code PIN)
 1. **M1 (Client $\rightarrow$ Remote)** :
@@ -87,11 +97,25 @@ Une fois `M4` reçu sur `/pair-verify`, deux clés symétriques de 32 octets son
 - **`session_write_key`** (Client $\rightarrow$ Remote) : `info = b"Control-Write-Encryption-Key"`
 - **`session_read_key`** (Remote $\rightarrow$ Client) : `info = b"Control-Read-Encryption-Key"`
 
-Chaque requête/réponse HTTP sur `/api/*` (à l'exception de `/api/devices/<pkg>/setup`) est chiffrée d'un seul bloc avec **`ChaCha20-Poly1305`** et un **nonce fixe de 12 octets** :
+D'après `CryptoInterceptor` (APK), tout chemin contenant `api` voit son corps de requête chiffré (s'il n'est pas vide) et son corps de réponse déchiffré (s'il n'est pas vide), d'un seul bloc avec **`ChaCha20-Poly1305`** et un **nonce fixe de 12 octets** :
 ```python
 API_NONCE = b"\x00\x00\x00\x00HuMiThFr"  # 4 octets nuls + "HuMiThFr"
 ```
 Il n'y a **aucun** découpage par blocs de 1024 octets ni préfixe de longueur de 2 octets (contrairement au HAP d'Apple) : le corps HTTP contient directement `ciphertext || poly1305_tag_16_bytes`.
+
+**Exceptions constatées (appareil) :**
+- `GET /api/hello` : l'application attend une réponse chiffrée (`RemoteInfo`), mais le firmware v0.76.4 répond en clair, parfois par un `404`. L'intégration ne s'en sert que pour savoir si la télécommande répond, sans en lire le contenu.
+- L'assistant Lua `/api/devices/<package_id>/setup` (section 4) est entièrement en clair.
+
+**Réponses d'erreur (APK et appareil).** Pour une réponse hors `2xx`, l'application tente de déchiffrer le corps ; si le déchiffrement échoue, elle garde le corps tel quel (pour une réponse `2xx`, un échec de déchiffrement est une erreur). Le corps est ensuite lu comme un `SrApiError` :
+```json
+{"code": 2075406, "message": "Configurations mismatch"}
+```
+Une erreur chiffrée avec la clé de session prouve que la session est valide : la requête a été refusée, se reconnecter n'y changera rien (`SmartRemoteRequestError` dans l'intégration). Une erreur en clair, ou un échec de déchiffrement sur une réponse `2xx`, signale au contraire une session que la télécommande ne reconnaît plus.
+
+| Code | Message | Cause constatée |
+| :--- | :--- | :--- |
+| `2075406` | `Configurations mismatch` | `PATCH /api/settings` sans le `config_id` de la configuration active (appareil) |
 
 ### 2.5. Limite de sécurité connue : nonce fixe (imposé par le firmware)
 Le nonce `HuMiThFr` est **le même pour tous les messages** chiffrés avec une même paire de clés de session. Or `ChaCha20-Poly1305` exige un nonce unique par message et par clé. Ce n'est pas un choix de l'intégration : le firmware `v0.76.4` n'accepte que ce nonce, et l'intégration ne peut pas le changer.
@@ -110,41 +134,78 @@ En pratique, le risque suppose un attaquant déjà présent sur le réseau local
 
 ## 3. Cartographie complète de l'API REST chiffrée (`/api/*`)
 
-Extraite des interfaces Retrofit `com.sevenhugs.smartremote.swagger.remote.*` et des adaptateurs Moshi `*JsonAdapter` :
+Tirée des interfaces Retrofit `com.sevenhugs.smartremote.swagger.remote.Sr*Api` de l'APK (URL de base : `http://<ip>/api/`). « Vérifié » signale les routes que l'intégration utilise sur une vraie télécommande.
 
-| Interface APK | Méthode HTTP | Route | Corps / Réponse & Rôle |
-| :--- | :--- | :--- | :--- |
-| `SrHelloApi` | `GET` | `/api/hello` | Vérification de connectivité |
-| `SrConfigApi` | `GET` | `/api/config` | Renvoie `HomeInfo` (`metadata`, `user`, `smartphone`, `location`, `settings`) d'après l'APK ; le firmware v0.76.4 renvoie `ConfigInfo` (`config_id`, `config_name`, `config_key`) |
-| `SrConfigApi` | `POST` | `/api/config` | Initialise la configuration (`HomeInfo`) |
-| `SrConfigApi` | `PATCH` | `/api/config` | Met à jour les infos du smartphone (`SmartphoneInfo`) |
-| `SrConfigApi` | `PUT` | `/api/config` | Restaure une configuration (`ConfigInfo`: `config_id`, `config_key`, `config_name`) |
-| `SrDeviceApi` | `GET` | `/api/devices` | Liste les appareils par catégorie (`List<DeviceSummary>`) |
-| `SrDeviceApi` | `POST` | `/api/devices` | Démarre l'ajout d'un appareil (`Control7H` manifest) $\rightarrow$ renvoie `Redirect` (`{"url": "/api/devices/<pkg>/setup"}`) |
-| `SrDeviceApi` | `PATCH` | `/api/devices` | Démarre l'édition d'un appareil (`DeviceInfo`) $\rightarrow$ renvoie `Redirect` (`{"url": "/api/devices/<pkg>/setup"}`) |
-| `SrDeviceApi` | `PUT` | `/api/devices` | Met à jour / renomme un appareil (`DeviceInfo`) |
-| `SrDeviceApi` | `DELETE` | `/api/devices` | Supprime un appareil (avec corps `DeviceInfo`) |
-| `SrDiscoverApi` | `GET` | `/api/discover` | Lance la découverte LAN depuis la télécommande (SSDP/mDNS/UDP) $\rightarrow$ `List<Control7H>` avec champ `device` peuplé |
-| `SrManifestApi` | `GET` | `/api/manifests` | Liste les 22 plugins embarqués dans la ROM (`List<Control7H>`) |
-| `SrCustomUiApi` | `GET` | `/api/custom/widgets` | Liste tous les modèles de widgets disponibles (`List<WidgetLayout>`) |
-| `SrCustomUiApi` | `GET` | `/api/custom/{package_id}:{device_id}` | Récupère les écrans et boutons d'un appareil (`CustomDevice`) |
-| `SrCustomUiApi` | `PUT` | `/api/custom/{package_id}:{device_id}` | Met à jour les écrans et boutons d'un appareil (`CustomDevice`) |
-| `SrCustomUiApi` | `GET` | `/api/custom/{package_id}:{device_id}/commands` | Liste toutes les commandes assignables d'un appareil (`DeviceCommands`) |
-| `SrCustomUiApi` | `PUT` | `/api/custom/restore` | Restaure la disposition par défaut (`CustomDevice`) |
-| `SrComponentsGroupApi` | `GET / POST / PUT / DELETE` | `/api/components-groups` | Gestion des groupes d'appareils (`ComponentsGroup`, ex: groupe d'ampoules) |
-| `SrAvSceneApi` | `GET / POST / PUT / DELETE` | `/api/av-scenes` | Gestion des scènes Audio/Vidéo (`AvScene`) |
-| `SrAvSceneApi` | `GET / PUT` | `/api/av-scenes/{id}/sequences/{seq_id}` | Gestion des macros/séquences d'actions (`Sequence`) |
-| `SrAvSceneApi` | `PUT` | `/api/av-scenes/{id}/sequences/{seq_id}/restore` | Restaure une séquence par défaut |
-| `SrHomeSceneApi` | `GET / POST / PUT / DELETE` | `/api/home-scenes` | Gestion des scènes Smart Home (`HomeScene`) |
-| `SrHomeSceneApi` | `PUT` | `/api/home-scenes/sources/{source}` | Synchronise les scènes d'une source externe |
-| `SrSettingsApi` | `GET / PATCH` | `/api/settings` | Paramètres généraux et ordre d'affichage du carrousel (`carousel_order`). Un `PATCH` doit rappeler le `config_id` renvoyé par le `GET`, sinon HTTP 400 `{"code":2075406,"message":"Configurations mismatch"}` |
-| `SrRulesApi` | `GET` | `/api/settings/rules` | Règles et limites des séquences (`max_actions_nb=25`, `max_delay_per_action=30000`) |
-| `SrPasscodeApi` | `GET / PUT` | `/api/settings/passcode` | Code de verrouillage parental de la télécommande (`Passcode`) |
-| `SrOsmApi` | `POST` | `/api/osm` | Assistant d'apprentissage/test infrarouge (`Osm`: `category`, `brand`, `location`) |
-| `SrEntertainmentCenterApi` | `POST` | `/api/entertainment-center` | Création groupée d'un centre multimédia (`EntertainmentCenter`) |
-| `SrHomeKitApi` | `GET / POST / DELETE` | `/api/homekit/pairing` | Statut et jumelage Apple HomeKit (`HomeKitInfo`) |
+| Interface APK | Méthode | Route | Corps envoyé | Réponse | Vérifié |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `SrHelloApi` | `GET` | `/api/hello` | — | `RemoteInfo` (servie en clair, cf. 2.4) | ✅ statut seul |
+| `SrConfigApi` | `GET` | `/api/config` | — | `ConfigInfo` | ✅ |
+| `SrConfigApi` | `POST` | `/api/config` | `HomeInfo` (configuration initiale) | — | |
+| `SrConfigApi` | `PATCH` | `/api/config` | `SmartphoneInfo` | — | |
+| `SrConfigApi` | `PUT` | `/api/config` | `ConfigInfo` (restauration) | — | |
+| `SrDeviceApi` | `GET` | `/api/devices` | — | `List<DeviceSummary>` | ✅ |
+| `SrDeviceApi` | `POST` | `/api/devices` | `Control7H` (manifeste) | `Redirect` vers l'assistant Lua | ✅ |
+| `SrDeviceApi` | `PATCH` | `/api/devices` | `DeviceInfo` (édition) | `Redirect` vers l'assistant Lua | |
+| `SrDeviceApi` | `PUT` | `/api/devices` | `DeviceInfo` (mise à jour, renommage) | — | |
+| `SrDeviceApi` | `DELETE` | `/api/devices` | `DeviceInfo` (corps requis) | — | ✅ |
+| `SrDiscoverApi` | `GET` | `/api/discover` | — | `List<Control7H>` (appareils trouvés sur le réseau local) | |
+| `SrManifestApi` | `GET` | `/api/manifests?types=…` | — | `List<Control7H>` (plugins embarqués) | ✅ |
+| `SrCustomUiApi` | `GET` | `/api/custom/widgets` | — | `List<WidgetLayout>` | ✅ |
+| `SrCustomUiApi` | `GET` | `/api/custom/{package_id}:{device_id}` | — | `CustomDevice` | ✅ |
+| `SrCustomUiApi` | `PUT` | `/api/custom/{package_id}:{device_id}` | `CustomDevice` | — | ✅ |
+| `SrCustomUiApi` | `GET` | `/api/custom/{package_id}:{device_id}/commands` | — | `List<DeviceCommands>` | |
+| `SrCustomUiApi` | `PUT` | `/api/custom/restore` | `CustomDevice` | — | ✅ |
+| `SrComponentsGroupApi` | `GET` | `/api/components-groups?categories=…` | — | `List<ComponentsGroup>` | |
+| `SrComponentsGroupApi` | `POST` / `PUT` / `DELETE` | `/api/components-groups` | `ComponentsGroup` (corps requis pour `DELETE`) | — | ✅ `DELETE` |
+| `SrAvSceneApi` | `GET` | `/api/av-scenes` | — | `List<AvScene>` | |
+| `SrAvSceneApi` | `POST` / `PUT` / `DELETE` | `/api/av-scenes` | `AvScene` (corps requis pour `DELETE`) | — | |
+| `SrAvSceneApi` | `GET` | `/api/av-scenes/{id}/sequences` | — | `List<Sequence>` | |
+| `SrAvSceneApi` | `PUT` | `/api/av-scenes/{id}/sequences/{sequence_id}` | `Sequence` | — | |
+| `SrAvSceneApi` | `PUT` | `/api/av-scenes/{id}/sequences/{sequence_id}/restore` | — | — | |
+| `SrHomeSceneApi` | `GET` | `/api/home-scenes` | — | `List<HomeScene>` | |
+| `SrHomeSceneApi` | `POST` / `PUT` / `DELETE` | `/api/home-scenes` | `HomeScene` (corps requis pour `DELETE`) | — | |
+| `SrHomeSceneApi` | `PUT` | `/api/home-scenes/sources/{source}` | `List<…>` (scènes de la source) | — | |
+| `SrSettingsApi` | `GET` | `/api/settings` | — | `Settings` | ✅ |
+| `SrSettingsApi` | `PATCH` | `/api/settings` | `Settings` | — | ✅ |
+| `SrRulesApi` | `GET` | `/api/settings/rules` | — | `Rules` | |
+| `SrPasscodeApi` | `GET` | `/api/passcode` | — | `Passcode` | |
+| `SrPasscodeApi` | `POST` | `/api/passcode` | `Passcode` | — | |
+| `SrOsmApi` | `POST` | `/api/osm` | `Osm` (assistant infrarouge) | — | |
+| `SrEntertainmentCenterApi` | `POST` | `/api/entertainment-center` | `EntertainmentCenter` | — | |
+| `SrHomeKitApi` | `GET` / `POST` / `DELETE` | `/api/homekit/pairing` | `HomeKitInfo` (`POST`) | non typée (`GET`) | |
 
----
+Les `DELETE` avec corps passent par `@HTTP(method="DELETE", hasBody=true)` : la télécommande identifie l'élément à supprimer par le corps, pas par l'URL.
+
+### 3.1. Modèles JSON (APK)
+
+Noms de champs tels que sérialisés par Moshi. Tous les champs sont facultatifs côté application, et Moshi n'envoie pas les champs vides.
+
+| Modèle | Champs |
+| :--- | :--- |
+| `RemoteInfo` | `mac_address`, `firmware_version`, `serial_number`, `bootloader_version`, `environment`, `target`, `api_version` (entier), `min_api_version` (entier), `hk_home_id`, `is_hk_paired` (booléen), `config_id`, `config_name` |
+| `ConfigInfo` | `config_id`, `config_key`, `config_name` |
+| `Settings` | `config_id`, `carousel_order` (`List<CarouselOrder>`), `remotes` (`List<Remote>`), `av_scenes_order` (`List<AvSceneOrder>`), `home_scenes_order` (`List<HomeSceneOrder>`), `time_convention`, `passcode`, `units` (`{temperature}`), `location` (`{pos: {lat, lon}, city, state, country, timezone}`) |
+| `CarouselOrder` | `id` (`<package_id>:<device_id>`), `name`, `category`, `hidden` (booléen), `ui_package_id`, `icon` |
+| `Remote` | `id`, `ssid`, `mac_address`, `serial_number`, `firmware_version` |
+| `DeviceSummary` | `category`, `devices_info` (`List<DeviceInfo>`) |
+| `DeviceInfo` | `package_id`, `device_id`, `ui_package_id`, `device_type`, `name`, `brand_name`, `detail`, `model_name`, `customizable_ui` (booléen), `attached_av_scenes`, `attached_components_groups`, `av_scenes_compatibilities`, `home_scenes_compatibility` (booléen), `beta` (booléen), `type` |
+| `Redirect` | `url` |
+| `Control7H` | `id`, `name`, `type`, `version`, `api_level`, `author`, `contributors`, `bugs`, `description`, `device`, `img`, `keywords`, `id_code_set`, `category_uei`, `languages`, `license`, `official`, `preferred`, `ratings`, `beta`, `uis`, `url`, `store`, `scenes`, `setup` (`{fake_desktop}`) |
+| `ComponentsGroup` | `package_id`, `id`, `name`, `icon`, `category`, `suggested_status`, `components` (`List<{id, package_id, device_id}>`), `hidden` |
+| `CustomDevice` | `package_id`, `device_id`, `customized`, `components`, `layout` (`{fragments, top}`), `custom_limit_reached` |
+| `HomeInfo` | `metadata` (`{name, lang}`), `user` (`{first_name, last_name, email}`), `smartphone` (`SmartphoneInfo`), `location`, `settings` (`{units, time_convention}`) |
+| `SmartphoneInfo` | `model`, `os`, `version`, `public_key` |
+| `Rules` | `sequence` (`{max_actions_nb, max_delay_per_action, max_delay_per_sequence}`) |
+| `Passcode` | `passcode` |
+| `HomeKitInfo` | `home_id`, `home_name` |
+| `Osm` | `category`, `brand`, `location` |
+| `SrApiError` | `code` (entier), `message` |
+
+### 3.2. Comportements constatés sur l'appareil
+
+- **`GET /api/settings`** (firmware v0.76.4) renvoie `location` (`timezone` seul), `time_convention`, `units`, `remotes`, `carousel_order`, `av_scenes_order`, `home_scenes_order` et `config_id`. Il n'y a ni batterie, ni nom, ni modèle : le numéro de série, l'adresse MAC et la version du firmware se lisent dans `remotes[0]`.
+- **`PATCH /api/settings`** doit rappeler le `config_id` renvoyé par le `GET` (le modèle `Settings` le contient, l'application l'envoie donc à chaque modification) ; sans lui, la télécommande répond `HTTP 400` `{"code":2075406,"message":"Configurations mismatch"}`. L'ordre de `carousel_order` est appliqué, mais le `name` d'un écran est ignoré : il suit le nom de l'appareil (`PUT /api/devices`, déduit).
+- **`GET /api/config`** renvoie `ConfigInfo`, la clé `config_key` comprise : c'est ce qu'il faut pour restaurer la configuration avec `PUT /api/config` après une réinitialisation.
 
 ## 4. Moteur d'assistants Lua embarqué (`/rom/webapp/resources/setup.lua`)
 
@@ -198,4 +259,8 @@ En envoyant des requêtes `POST` en JSON (en clair, avec l'en-tête `Cookie: 7HU
    - Ajoute le déclencheur à la liste `triggers_id` et ramène à `main_page`.
 6. **Finalisation (`state = "done"`)** :
    - Crée et persiste l'appareil `sevenhugs.control.webhooks` et ses commandes sur la télécommande.
+   - Chaque passage par l'assistant crée un **nouvel** appareil, avec un nouvel identifiant (`sevenhugs.control.webhooks:<8 caractères hexadécimaux>`) : l'intégration supprime ensuite l'ancien avec `DELETE /api/devices`.
+
+### 4.3. Limite connue : format exact des requêtes
+Le format attendu par `setup.lua` pour désigner un élément d'une liste ou remplir un champ n'est pas connu : il était défini par l'application web du CDN, absente de l'APK. `AsyncSmartRemoteClient.build_lua_payload` envoie donc la même valeur sous plusieurs noms de champs (`id`, `item`, `value`, `method`…) et dans plusieurs conteneurs (`values`, `inputs`, `form`…). Cela fonctionne sur le firmware v0.76.4, sans qu'on sache lequel est réellement lu.
 

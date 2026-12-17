@@ -117,6 +117,7 @@ class DeepAdversarialServer(MockSmartRemoteServer):
         body: bytes,
         conn_id: Any,
         writer: asyncio.StreamWriter,
+        method: str = "GET",
     ) -> tuple[int | None, dict[str, str], bytes]:
         if self.force_disconnect_next_api:
             self.force_disconnect_next_api = False

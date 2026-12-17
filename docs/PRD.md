@@ -39,7 +39,7 @@ Afin de garantir la cohérence et la maintenabilité du projet, les éléments s
 - **Restauration des fonctions cloud défuntes** : La base de données infrarouge cloud, le widget météo externe et les intégrations cloud propriétaires ne sont pas recréés.
 - **Point Mode UWB (balises de localisation)** : Non requis pour l'usage en contrôleur de webhooks Home Assistant.
 - **Architecture à base d'Add-on Docker séparé** : Écartée définitivement car incompatible avec *Home Assistant Container* et *Home Assistant Core*, et inutilement lourde en ressources.
-- **Capteurs de télémétrie non exposés par le firmware `v0.76.4`** : L'endpoint réel `GET /api/settings` du firmware `v0.76.4` retourne uniquement les métadonnées système (`serial_number`, `id`, `firmware_version`, `mac_address`, `carousel_order`). Il **n'expose pas** le niveau de batterie (`battery`), la puissance Wi-Fi (`wifi_signal`), l'état du socle de charge (`charging`) ni l'écran actif (`active_screen`). Ces capteurs fantômes ne font pas partie du produit et doivent être supprimés du code (`sensor.py` retiré).
+- **Capteurs de télémétrie non exposés par le firmware `v0.76.4`** : L'endpoint réel `GET /api/settings` du firmware `v0.76.4` retourne uniquement les réglages et l'identité matérielle (`remotes[]` : `serial_number`, `id`, `firmware_version`, `mac_address` ; `carousel_order`, `config_id`, `location`, `units`, `time_convention`), cf. `docs/PROTOCOL_AND_API.md` §3.2. Il **n'expose pas** le niveau de batterie (`battery`), la puissance Wi-Fi (`wifi_signal`), l'état du socle de charge (`charging`) ni l'écran actif (`active_screen`). Ces capteurs fantômes ne font pas partie du produit et doivent être supprimés du code (`sensor.py` retiré).
 
 ---
 
@@ -225,7 +225,7 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 | :--- | :--- | :--- | :--- |
 | `binary_sensor` | `connectivity` | `CONNECTIVITY` / `DIAGNOSTIC` | Toujours `available=True`. Indique `on` lorsque la télécommande est connectée ou en veille tolérée (< 3 échecs), et `off` au-delà. Expose l'attribut `consecutive_failures`. |
 | `button` | `force_sync` | `DIAGNOSTIC` (`mdi:sync`) | Force un rafraîchissement immédiat du coordinateur (`async_request_refresh`). |
-| `button` | `ping` | `DIAGNOSTIC` (`mdi:network-outline`) | Émet un `GET /api/hello` chiffré vers la télécommande puis rafraîchit le coordinateur. |
+| `button` | `ping` | `DIAGNOSTIC` (`mdi:network-outline`) | Émet un `GET /api/hello` (servi en clair par la télécommande, seul le statut compte) puis rafraîchit le coordinateur. |
 | `button` | `backup_config` | `DIAGNOSTIC` (`mdi:cloud-download`) | Récupère `GET /api/config` (`config_id`, `config_name`, `config_key`) et l'enregistre dans un fichier privé de `.storage`, supprimé avec l'intégration. Expose `config_id`, `config_name` et `saved_at` dans ses attributs, jamais la clé. |
 
 > [!NOTE]

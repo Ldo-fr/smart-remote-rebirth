@@ -37,13 +37,15 @@ class AdversarialTimeoutServer(MockSmartRemoteServer):
         self.stall_m1_duration: float = 0.0
         self.stall_m3_duration: float = 0.0
 
-    async def _handle_api(self, path: str, body: bytes, conn_id: Any, writer: asyncio.StreamWriter):
+    async def _handle_api(
+        self, path: str, body: bytes, conn_id: Any, writer: asyncio.StreamWriter, method: str = "GET"
+    ):
         if self.stall_api_duration > 0:
             delay = self.stall_api_duration
             self.stall_api_duration = 0.0
             await asyncio.sleep(delay)
             return 200, {}, b""
-        return await super()._handle_api(path, body, conn_id, writer)
+        return await super()._handle_api(path, body, conn_id, writer, method)
 
 
 class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
@@ -134,7 +136,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
 
         # Appel async_request : la tentative 0 subit le timeout, ré-exécute le handshake, tentative 1 réussit
         resp = await self.client.async_request("GET", "/api/settings")
-        self.assertEqual(resp.get("battery"), 95)
+        self.assertEqual(resp.get("config_id"), self.server.config_id)
         self.assertTrue(self.client.is_verified)
         self.assertEqual(self.server.m1_verify_count, 2, "Un nouveau handshake Pair-Verify doit avoir été exécuté")
         self.assertEqual(self.client.session_generation, initial_gen + 1)
@@ -197,7 +199,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
         self.session._request = orig_request
         # Vérification qu'aucun verrou n'est resté bloqué (deadlock check)
         resp = await self.client.async_request("GET", "/api/settings")
-        self.assertEqual(resp.get("model"), "SR1A")
+        self.assertEqual(resp.get("config_id"), self.server.config_id)
         self.assertTrue(self.client.is_verified)
 
     async def test_05_chaotic_concurrent_timeouts_and_reconnects(self) -> None:
@@ -231,7 +233,7 @@ class TestAdversarialTimeouts(unittest.IsolatedAsyncioTestCase):
 
         self.session._request = orig_request
 
-        successes = [r for r in results if isinstance(r, dict) and r.get("battery") == 95]
+        successes = [r for r in results if isinstance(r, dict) and r.get("config_id")]
         raw_timeouts = [r for r in results if isinstance(r, (TimeoutError, asyncio.TimeoutError))]
         conn_errors = [r for r in results if isinstance(r, SevenhugsConnectionError)]
 
