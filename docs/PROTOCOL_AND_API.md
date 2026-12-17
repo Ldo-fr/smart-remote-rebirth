@@ -265,12 +265,14 @@ En envoyant des requêtes `POST` en JSON (en clair, avec l'en-tête `Cookie: 7HU
 ### 4.3. Limite connue : format exact des requêtes
 Le format attendu par `setup.lua` pour désigner un élément d'une liste ou remplir un champ n'est pas connu : il était défini par l'application web du CDN, absente de l'APK. `AsyncSmartRemoteClient.build_lua_payload` envoie donc la même valeur sous plusieurs noms de champs (`id`, `item`, `value`, `method`…) et dans plusieurs conteneurs (`values`, `inputs`, `form`…). Cela fonctionne sur le firmware v0.76.4, sans qu'on sache lequel est réellement lu.
 
+Une précision a été établie lors de l'essai Hue (§5.5) : la valeur d'une `selection_list` doit être une **liste** d'identifiants, sous le nom du composant (`{"devices_selection": [1]}`, `{"lights_selection": [1, 2]}`), même quand la liste est à choix unique. Une valeur simple fait échouer l'étape avec l'écran « Uh Oh! » et le message `Error 2103506`.
+
 
 ---
 
 ## 5. Écrans natifs du firmware : étude de faisabilité (décembre 2026)
 
-Objectif : savoir si les écrans riches du firmware (variateur et couleurs de `sevenhugs.ui.light`, écrans média) peuvent piloter des entités Home Assistant, au lieu des simples boutons de l'écran Webhooks. Sources : l'APK officiel (`SrDeviceApi`, `SrManifestApi`, `SrDiscoverApi`, modèles `Control7H` et `DeviceInfo`) et les dumps de la télécommande de novembre 2026 (`tools/dumps/`, non versionnés). Rien n'a été envoyé à la télécommande pour cette étude.
+Objectif : savoir si les écrans riches du firmware (variateur et couleurs de `sevenhugs.ui.light`, écrans média) peuvent piloter des entités Home Assistant, au lieu des simples boutons de l'écran Webhooks. Sources : l'APK officiel (`SrDeviceApi`, `SrManifestApi`, `SrDiscoverApi`, modèles `Control7H` et `DeviceInfo`) et les dumps de la télécommande de novembre 2026 (`tools/dumps/`, non versionnés). Les sections 5.1 à 5.4 ont été écrites sans rien envoyer à la télécommande ; la section 5.5 rend compte de l'essai réel d'`emulated_hue` qui a suivi.
 
 ### 5.1. Comment un écran est créé
 
@@ -317,3 +319,63 @@ Le parcours de l'application officielle :
 ### 5.4. Ce que l'intégration aurait à faire
 
 Rien côté émulation : `emulated_hue` et `emulated_roku` font partie de Home Assistant. L'intégration ajouterait un parcours d'ajout, sur le modèle des Webhooks : `GET /api/discover`, choix du pont ou du Roku émulé, `POST /api/devices`, puis l'assistant Lua du paquet. La première étape est un essai manuel sur la télécommande : activer `emulated_hue` sur le port 80, vérifier que `GET /api/discover` le trouve, puis dérouler l'assistant `sevenhugs.control.hue`.
+
+### 5.5. Essai réel d'`emulated_hue` (17 décembre 2026)
+
+Essai manuel sur la télécommande de test (firmware v0.76.4), avec cette configuration YAML de Home Assistant :
+
+```yaml
+emulated_hue:
+  host_ip: 192.168.1.40   # adresse de Home Assistant sur le réseau de la télécommande
+  listen_port: 80
+  expose_by_default: false
+  entities:
+    light.lit:              # température de couleur seulement
+      hidden: false
+    light.nanoleaf_bedroom: # couleur hs + température
+      hidden: false
+    light.dressing:         # ampoule Hue, couleur xy + température
+      hidden: false
+```
+
+**Résultat : l'écran lumière natif pilote bien des lumières Home Assistant, mais l'allumage et le blanc des lumières couleur échouent à cause d'`emulated_hue`.** L'essai s'arrête là pour le moment et l'intégration n'en tire aucun parcours d'ajout ; `emulated_hue` a été retiré de la configuration de test.
+
+#### Découverte
+
+- Home Assistant avait deux interfaces (Ethernet sur un autre sous-réseau, Wi-Fi sur celui de la télécommande). Sans `host_ip`, `emulated_hue` écoute et s'annonce sur la première adresse trouvée, ici l'Ethernet : la télécommande ne le voit pas et `GET /api/discover` renvoie `[]`. **`host_ip` doit être l'adresse de Home Assistant sur le sous-réseau de la télécommande** : la découverte SSDP est en multicast et ne traverse pas les sous-réseaux.
+- Avec `host_ip`, la réponse SSDP (`SERVER: FreeRTOS/6.0.5, UPnP/1.0, IpBridge/1.16.0`) est reconnue et `GET /api/discover` renvoie le manifeste `sevenhugs.control.hue` (sans adresse : c'est l'assistant qui liste les ponts). Le port 80 était libre sur le Home Assistant de test.
+
+#### Déroulé de l'assistant `sevenhugs.control.hue`
+
+`POST /api/devices` avec le manifeste sans son bloc `discover`, puis l'assistant Lua (§4.2) sur `/api/devices/sevenhugs.control.hue/setup` :
+
+| Écran (`state`) | Contenu | Requête suivante |
+| :--- | :--- | :--- |
+| `select` | « Philips Hue found! », liste `devices_selection` des ponts (ici « Home Assistant Bridge (192.168.1.40) ») | `post_select` avec `{"devices_selection": [1]}` |
+| `press_button` | « Press the Hue Bridge button », chargement automatique d'une seconde | `post_press_button` ; `emulated_hue` accepte l'appairage dès la première interrogation |
+| `scan_lights` | « Looking for light bulbs... », chargement automatique | `post_scan_lights` |
+| `select_lights` | « N Light bulbs found! », liste à choix multiple `lights_selection` ; les lumières déjà ajoutées sont grisées (`enabled: false`) | `post_select_lights` avec `{"lights_selection": [1, 2]}` |
+| — | `{"redirect": "/api/done"}` | — |
+
+- Lors d'un second passage, la télécommande a gardé l'appairage : `post_select` mène directement à `scan_lights`.
+- Chaque lumière devient un appareil `sevenhugs.control.hue:<uniqueid>` avec l'écran `sevenhugs.ui.light`, ajouté en fin de carrousel. Le nom est celui que donne le pont (le nom de l'entité, modifiable par `name:` dans la configuration d'`emulated_hue`).
+- Les écrans existants ne sont pas touchés.
+
+#### Fonctionnement
+
+- **Température de couleur seule (`light.lit`) :** allumage, extinction et variateur fonctionnent.
+- **Lumières couleur :** le choix d'une couleur fonctionne. L'allumage et le choix d'un blanc échouent sans message : la télécommande envoie alors à la fois `hue`/`sat` et `ct`, qu'`emulated_hue` transmet tels quels :
+
+  ```
+  homeassistant.turn_on  light.dressing  brightness: 255, hs_color: [54, 1], color_temp_kelvin: 6535
+  ```
+
+  Home Assistant refuse `hs_color` et `color_temp_kelvin` dans le même appel. L'appel, non bloquant, est rejeté sans trace dans le journal, et la lumière reste éteinte. `emulated_hue` attend 5 secondes un changement d'état qui ne vient pas, puis répond quand même par un succès. Un choix de couleur n'envoie que `hue`/`sat` (`hs_color: [224, 74]`) et passe.
+- **Latence :** `emulated_hue` ne répond à un allumage ou une extinction qu'une fois le nouvel état reçu dans Home Assistant (5 secondes au plus). La télécommande attend cette réponse, et interroge la lumière affichée toutes les 2,5 secondes environ. On a mesuré environ 2 secondes pour `light.lit`, moins d'une seconde pour un appel réussi sur `light.dressing`, et 5 secondes pour chaque appel rejeté.
+
+#### Pour reprendre plus tard
+
+- **Correction nécessaire dans `emulated_hue`** (Home Assistant), pas dans l'intégration : quand une requête contient à la fois `hue`/`sat` et `ct`, n'en transmettre qu'un, par exemple la température quand la saturation est quasi nulle comme ici. Ni la configuration ni une lumière `template` ne contournent le refus, qui a lieu dans le service `light.turn_on` lui-même.
+- **Ensuite, côté intégration :** un parcours d'ajout qui détecte `emulated_hue`, vérifie que la télécommande le découvre, puis déroule l'assistant ci-dessus. La configuration d'`emulated_hue` resterait à la charge de l'utilisateur (YAML uniquement).
+- **Méthode de diagnostic :** le journal `aiohttp.access` en debug (`logger.set_level`) montre chaque requête de la télécommande vers le pont émulé avec sa durée ; les appels de service et leurs données se lisent dans le logbook des appels de service (réservé aux administrateurs).
+- **`emulated_roku` (§5.3) n'a pas été essayé.**
