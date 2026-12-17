@@ -44,7 +44,7 @@ import pytest
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsConnectionError,
+    SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.crypto import API_NONCE
 from tests.mock_remote import MockSmartRemoteServer
@@ -367,7 +367,7 @@ async def _scenario_transient_handshake_failure_and_clean_recovery() -> None:
         handshake_failed = False
         try:
             await client.async_pair_verify(force=True)
-        except SevenhugsConnectionError as err:
+        except SmartRemoteConnectionError as err:
             handshake_failed = True
             print(f"  Exception capturée lors de l'échec de handshake (attendue): {err}")
 

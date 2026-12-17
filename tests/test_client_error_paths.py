@@ -17,8 +17,7 @@ import pytest
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
+    SmartRemoteAuthError,
     SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.crypto import encode_tlv, encrypt_api_payload
@@ -108,17 +107,17 @@ class TestVersionHeaders:
 
 class TestEncryptedRequest:
     async def test_missing_session_keys(self) -> None:
-        with pytest.raises(SevenhugsAuthError, match="Clés de session"):
+        with pytest.raises(SmartRemoteAuthError, match="Clés de session"):
             await make_client()._raw_encrypted_request("GET", "/api/settings")
 
     async def test_forbidden_after_version_change(self) -> None:
         session = FakeSession(FakeResponse(403, headers={"X-Version": "99"}))
-        with pytest.raises(SevenhugsAuthError, match="403"):
+        with pytest.raises(SmartRemoteAuthError, match="403"):
             await make_client(session, verified=True)._raw_encrypted_request("GET", "/api/settings")
 
     async def test_unreadable_400_means_an_expired_session(self) -> None:
         session = FakeSession(FakeResponse(400, b"bad session"))
-        with pytest.raises(SevenhugsAuthError, match="bad session"):
+        with pytest.raises(SmartRemoteAuthError, match="bad session"):
             await make_client(session, verified=True)._raw_encrypted_request("GET", "/api/settings")
 
     async def test_hello_404_still_proves_the_remote_is_up(self) -> None:
@@ -127,7 +126,7 @@ class TestEncryptedRequest:
 
     async def test_server_error_reports_the_decrypted_detail(self) -> None:
         session = FakeSession(FakeResponse(500, encrypted(b"boom")))
-        with pytest.raises(SevenhugsConnectionError, match="500 - boom"):
+        with pytest.raises(SmartRemoteConnectionError, match="500 - boom"):
             await make_client(session, verified=True)._raw_encrypted_request("GET", "/api/settings")
 
     async def test_no_content(self) -> None:
@@ -136,18 +135,18 @@ class TestEncryptedRequest:
 
     async def test_forged_response_is_rejected(self) -> None:
         client = make_client(FakeSession(FakeResponse(200, b"x" * 40)), verified=True)
-        with pytest.raises(SevenhugsAuthError, match="Poly1305"):
+        with pytest.raises(SmartRemoteAuthError, match="Poly1305"):
             await client._raw_encrypted_request("GET", "/api/settings")
         assert client.is_verified is False
 
     async def test_decrypted_garbage_is_rejected(self) -> None:
         client = make_client(FakeSession(FakeResponse(200, encrypted(b"not json"))), verified=True)
-        with pytest.raises(SevenhugsAuthError, match="Contenu déchiffré invalide"):
+        with pytest.raises(SmartRemoteAuthError, match="Contenu déchiffré invalide"):
             await client._raw_encrypted_request("GET", "/api/settings")
 
     async def test_network_error(self) -> None:
         client = make_client(FakeSession(aiohttp.ClientConnectionError("reset")), verified=True)
-        with pytest.raises(SevenhugsConnectionError, match="reset"):
+        with pytest.raises(SmartRemoteConnectionError, match="reset"):
             await client._raw_encrypted_request("GET", "/api/settings")
 
     def test_error_body_description(self) -> None:
@@ -160,10 +159,10 @@ class TestPairSetup:
     @pytest.mark.parametrize(
         ("reply", "error", "message"),
         [
-            (FakeResponse(500), SevenhugsConnectionError, "500"),
-            (aiohttp.ClientConnectionError("down"), SevenhugsConnectionError, "down"),
-            (FakeResponse(200, encode_tlv([(0x07, 2)])), SevenhugsAuthError, "erreur code"),
-            (FakeResponse(200, encode_tlv([(0x02, b"salt")])), SevenhugsAuthError, "incomplète"),
+            (FakeResponse(500), SmartRemoteConnectionError, "500"),
+            (aiohttp.ClientConnectionError("down"), SmartRemoteConnectionError, "down"),
+            (FakeResponse(200, encode_tlv([(0x07, 2)])), SmartRemoteAuthError, "erreur code"),
+            (FakeResponse(200, encode_tlv([(0x02, b"salt")])), SmartRemoteAuthError, "incomplète"),
         ],
     )
     async def test_m1_failures(self, reply: Any, error: type[Exception], message: str) -> None:
@@ -173,24 +172,24 @@ class TestPairSetup:
 
 class TestPairVerify:
     async def test_needs_a_controller_key(self) -> None:
-        with pytest.raises(SevenhugsAuthError, match="Clé privée"):
+        with pytest.raises(SmartRemoteAuthError, match="Clé privée"):
             await make_client()._do_execute_pair_verify_handshake()
 
     async def test_needs_a_controller_id(self) -> None:
         sk = ed25519.Ed25519PrivateKey.generate().private_bytes_raw().hex()
-        with pytest.raises(SevenhugsAuthError, match="controller_id"):
+        with pytest.raises(SmartRemoteAuthError, match="controller_id"):
             await make_client(client_private_key=sk)._do_execute_pair_verify_handshake()
 
     @pytest.mark.parametrize(
         ("reply", "error", "message"),
         [
-            (FakeResponse(500), SevenhugsAuthError, "500"),
-            (aiohttp.ClientConnectionError("down"), SevenhugsConnectionError, "down"),
-            (FakeResponse(200, encode_tlv([(0x07, 2)])), SevenhugsAuthError, "tag 0x07"),
-            (FakeResponse(200, encode_tlv([(0x03, bytes(32))])), SevenhugsAuthError, "incomplet"),
+            (FakeResponse(500), SmartRemoteAuthError, "500"),
+            (aiohttp.ClientConnectionError("down"), SmartRemoteConnectionError, "down"),
+            (FakeResponse(200, encode_tlv([(0x07, 2)])), SmartRemoteAuthError, "tag 0x07"),
+            (FakeResponse(200, encode_tlv([(0x03, bytes(32))])), SmartRemoteAuthError, "incomplet"),
             (
                 FakeResponse(200, encode_tlv([(0x03, bytes(range(1, 33))), (0x05, b"x" * 40)])),
-                SevenhugsAuthError,
+                SmartRemoteAuthError,
                 "déchiffrement de M2",
             ),
         ],
@@ -223,7 +222,7 @@ class TestWebhookAssistant:
     async def test_setup_cannot_start(self, responses: dict, message: str) -> None:
         client = make_client()
         client.async_request = route(responses)  # type: ignore[method-assign]
-        with pytest.raises(SevenhugsConnectionError, match=message):
+        with pytest.raises(SmartRemoteConnectionError, match=message):
             await client.async_push_webhooks(["Test|POST|http://ha/x"])
 
 
@@ -235,7 +234,7 @@ class TestRemoteItems:
                 {"devices_info": [{"package_id": "pkg", "device_id": "tv", "name": "TV"}]}
             ],
             ("GET", "/api/components-groups"): [{"id": "g1", "name": "Salon"}, "garbage"],
-            ("PUT", "/api/devices"): SevenhugsConnectionError("refused"),
+            ("PUT", "/api/devices"): SmartRemoteConnectionError("refused"),
         })
         with caplog.at_level(logging.WARNING):
             await client._async_rename_carousel_items({
@@ -251,13 +250,13 @@ class TestRemoteItems:
 
     async def test_groups_unavailable(self) -> None:
         client = make_client()
-        client.async_request = route({("GET", "/api/components-groups"): SevenhugsConnectionError("x")})  # type: ignore[method-assign]
+        client.async_request = route({("GET", "/api/components-groups"): SmartRemoteConnectionError("x")})  # type: ignore[method-assign]
         assert await client._async_load_groups_map() == {}
 
     async def test_delete_continues_when_the_carousel_cannot_be_updated(self) -> None:
         client = make_client()
         client.async_request = route({  # type: ignore[method-assign]
-            ("GET", "/api/settings"): SevenhugsConnectionError("asleep"),
+            ("GET", "/api/settings"): SmartRemoteConnectionError("asleep"),
         })
         assert await client.async_delete_remote_items(["sevenhugs.control.groups:g1"]) == 1
         assert ("DELETE", "/api/components-groups", {"id": "g1", "package_id": "sevenhugs.control.groups"}) in (
@@ -266,7 +265,7 @@ class TestRemoteItems:
 
     async def test_delete_failure_is_not_counted(self) -> None:
         client = make_client()
-        client.async_request = route({("DELETE", "/api/devices"): SevenhugsConnectionError("x")})  # type: ignore[method-assign]
+        client.async_request = route({("DELETE", "/api/devices"): SmartRemoteConnectionError("x")})  # type: ignore[method-assign]
         assert await client.async_delete_remote_items(["pkg:tv"]) == 0
 
 
@@ -304,7 +303,7 @@ class TestScreensBackup:
                 "garbage",
             ]},
             ("GET", "/api/custom/pkg:tv"): {"layout": {"fragments": []}},
-            ("GET", "/api/custom/sevenhugs.control.groups:g1"): SevenhugsConnectionError("no grid"),
+            ("GET", "/api/custom/sevenhugs.control.groups:g1"): SmartRemoteConnectionError("no grid"),
             ("GET", "/api/custom/pkg:radio"): {"no": "layout"},
         })
         exported = await client.async_export_screens()

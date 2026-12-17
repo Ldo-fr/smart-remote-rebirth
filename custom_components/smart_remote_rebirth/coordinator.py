@@ -197,10 +197,6 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_schedule_pending_resync(reason)
         await self.async_request_refresh()
 
-    async def async_wake_up(self, reason: str = "event") -> None:
-        """Alias pour async_handle_wake_up."""
-        await self.async_handle_wake_up(reason=reason)
-
     # =========================================================================
     # Nouvelle tentative de synchronisation des boutons
     # =========================================================================
@@ -299,6 +295,3 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return dict(self._cached_data)
 
 
-# Alias rétro-compatibles
-SmartRemoteCoordinator = SmartRemoteDataUpdateCoordinator
-SevenhugsDataUpdateCoordinator = SmartRemoteDataUpdateCoordinator

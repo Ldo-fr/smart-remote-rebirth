@@ -8,7 +8,6 @@ l'émission d'événements sur le bus système et le réveil optimiste du coordi
 from __future__ import annotations
 
 from collections.abc import Mapping
-import inspect
 import logging
 import re
 import secrets
@@ -237,17 +236,14 @@ def _entry_id_from_webhook_id(webhook_id: str) -> str:
 def async_generate_webhook_url(hass: HomeAssistant, entry_or_id: ConfigEntry | str) -> str:
     """Génère l'URL complète d'accès local au webhook pour la télécommande."""
     webhook_id = async_get_webhook_id(entry_or_id)
-    try:
-        return webhook.async_generate_url(
-            hass,
-            webhook_id,
-            allow_internal=True,
-            allow_external=True,
-            allow_ip=True,
-            prefer_external=False,
-        )
-    except TypeError:
-        return webhook.async_generate_url(hass, webhook_id)
+    return webhook.async_generate_url(
+        hass,
+        webhook_id,
+        allow_internal=True,
+        allow_external=True,
+        allow_ip=True,
+        prefer_external=False,
+    )
 
 
 # ============================================================================
@@ -405,17 +401,7 @@ async def async_handle_webhook(
     """
     # 1. Décodage du JSON entrant
     try:
-        callable_json = getattr(request, "json", None)
-        if callable(callable_json):
-            json_res = callable_json()
-            if inspect.isawaitable(json_res):
-                raw_payload = await json_res
-            else:
-                raw_payload = json_res
-        elif hasattr(request, "_json_data"):
-            raw_payload = request._json_data
-        else:
-            raw_payload = {}
+        raw_payload = await request.json()
     except Exception as err:
         _LOGGER.warning("Échec du décodage JSON pour le webhook %s: %s", webhook_id, err)
         return web.Response(
@@ -607,35 +593,34 @@ async def async_handle_webhook(
     _LOGGER.debug("Événement %s émis pour le webhook %s: %s", EVENT_BUTTON_PRESSED, webhook_id, event_data)
 
     # 7. Réveil optimiste du coordinateur de données (sans bloquer la réponse HTTP)
-    if coordinator is not None and hasattr(coordinator, "async_handle_wake_up"):
+    if coordinator is not None:
         try:
             hass.async_create_task(coordinator.async_handle_wake_up("webhook"))
         except Exception as err:
             _LOGGER.debug("Notification de réveil au coordinateur ignorée: %s", err)
 
     # 8. Exécution asynchrone du service ciblé
-    if hasattr(hass, "services") and hasattr(hass.services, "async_call"):
-        try:
-            await hass.services.async_call(
-                domain=domain,
-                service=action,
-                service_data=service_data,
-                blocking=False,
-            )
-            _LOGGER.info(
-                "Service %s.%s appelé avec succès par le webhook %s (%s)",
-                domain,
-                action,
-                webhook_id,
-                service_data,
-            )
-        except Exception as err:
-            _LOGGER.error(
-                "Erreur lors de l'appel du service %s.%s pour le webhook %s: %s",
-                domain,
-                action,
-                webhook_id,
-                err,
-            )
+    try:
+        await hass.services.async_call(
+            domain=domain,
+            service=action,
+            service_data=service_data,
+            blocking=False,
+        )
+        _LOGGER.info(
+            "Service %s.%s appelé avec succès par le webhook %s (%s)",
+            domain,
+            action,
+            webhook_id,
+            service_data,
+        )
+    except Exception as err:
+        _LOGGER.error(
+            "Erreur lors de l'appel du service %s.%s pour le webhook %s: %s",
+            domain,
+            action,
+            webhook_id,
+            err,
+        )
 
     return web.Response(status=200, text="OK", content_type="text/plain")

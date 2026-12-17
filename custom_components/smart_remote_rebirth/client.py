@@ -69,10 +69,6 @@ class SmartRemoteRequestError(SmartRemoteError):
         self.message = message
 
 
-# Alias rétro-compatibles
-SevenhugsError = SmartRemoteError
-SevenhugsAuthError = SmartRemoteAuthError
-SevenhugsConnectionError = SmartRemoteConnectionError
 
 
 
@@ -261,9 +257,9 @@ class AsyncSmartRemoteClient:
     async def _do_execute_pair_verify_handshake(self) -> bool:
         """Déroule les étapes M1 à M4 de Pair-Verify sur le même descripteur de socket TCP."""
         if not self._client_sk:
-            raise SevenhugsAuthError("Clé privée contrôleur (Ed25519) absente dans les clés")
+            raise SmartRemoteAuthError("Clé privée contrôleur (Ed25519) absente dans les clés")
         if not self._controller_id:
-            raise SevenhugsAuthError("Identifiant contrôleur (controller_id) absent dans les clés")
+            raise SmartRemoteAuthError("Identifiant contrôleur (controller_id) absent dans les clés")
 
         # 1. Génération de la paire éphémère X25519 client
         client_eph_sk = x25519.X25519PrivateKey.generate()
@@ -293,22 +289,22 @@ class AsyncSmartRemoteClient:
                         headers.update(self._get_version_headers())
                         continue
                     if resp1.status != 200:
-                        raise SevenhugsAuthError(f"Pair-Verify M1 a échoué avec le statut HTTP {resp1.status}")
+                        raise SmartRemoteAuthError(f"Pair-Verify M1 a échoué avec le statut HTTP {resp1.status}")
                     raw_m2 = await resp1.read()
                     headers.update(self._get_version_headers())
                     break
         except (TimeoutError, aiohttp.ClientError) as err:
-            raise SevenhugsConnectionError(f"Erreur réseau lors de Pair-Verify M1: {err}") from err
+            raise SmartRemoteConnectionError(f"Erreur réseau lors de Pair-Verify M1: {err}") from err
 
         # 3. Traitement de M2
         m2_tlv = decode_tlv(raw_m2)
         if 0x07 in m2_tlv:
-            raise SevenhugsAuthError(f"Pair-Verify M2 a renvoyé l'erreur tag 0x07 = {_tlv_error(m2_tlv[0x07])}")
+            raise SmartRemoteAuthError(f"Pair-Verify M2 a renvoyé l'erreur tag 0x07 = {_tlv_error(m2_tlv[0x07])}")
 
         remote_eph_pk = m2_tlv.get(0x03)
         enc_m2 = m2_tlv.get(0x05)
         if not remote_eph_pk or not enc_m2:
-            raise SevenhugsAuthError("Pair-Verify M2 incomplet : clé éphémère ou données chiffrées manquantes")
+            raise SmartRemoteAuthError("Pair-Verify M2 incomplet : clé éphémère ou données chiffrées manquantes")
 
         # Calcul du secret partagé Diffie-Hellman X25519
         remote_eph_pubkey = x25519.X25519PublicKey.from_public_bytes(remote_eph_pk)
@@ -326,13 +322,13 @@ class AsyncSmartRemoteClient:
         try:
             dec_m2 = ChaCha20Poly1305(verify_key).decrypt(NONCE_PV_MSG02, enc_m2, None)
         except Exception as err:
-            raise SevenhugsAuthError(f"Échec de déchiffrement de M2 : {err}") from err
+            raise SmartRemoteAuthError(f"Échec de déchiffrement de M2 : {err}") from err
 
         sub_m2 = decode_tlv(dec_m2)
         remote_id_bytes = sub_m2.get(0x01, b"")
         remote_sig = sub_m2.get(0x0A, b"")
         if not remote_sig or len(remote_sig) != 64:
-            raise SevenhugsAuthError("Pair-Verify M2 invalide : signature Ed25519 manquante ou malformée")
+            raise SmartRemoteAuthError("Pair-Verify M2 invalide : signature Ed25519 manquante ou malformée")
 
         # Vérification de la signature Ed25519 de la télécommande si sa clé publique est connue
         if self._remote_pk:
@@ -340,7 +336,7 @@ class AsyncSmartRemoteClient:
             try:
                 self._remote_pk.verify(remote_sig, msg_remote)
             except Exception as err:
-                raise SevenhugsAuthError(f"Signature Ed25519 de la télécommande en M2 invalide : {err}") from err
+                raise SmartRemoteAuthError(f"Signature Ed25519 de la télécommande en M2 invalide : {err}") from err
 
         # 4. Préparation et envoi de M3
         cid_bytes = str(self._controller_id).encode("utf-8")
@@ -356,19 +352,19 @@ class AsyncSmartRemoteClient:
                 url, data=m3_data, headers=headers, timeout=timeout_param
             ) as resp3:
                 if resp3.status != 200:
-                    raise SevenhugsAuthError(f"Pair-Verify M3 rejeté avec statut HTTP {resp3.status}")
+                    raise SmartRemoteAuthError(f"Pair-Verify M3 rejeté avec statut HTTP {resp3.status}")
                 raw_m4 = await resp3.read()
         except (TimeoutError, aiohttp.ClientError) as err:
-            raise SevenhugsConnectionError(f"Erreur réseau lors de Pair-Verify M3: {err}") from err
+            raise SmartRemoteConnectionError(f"Erreur réseau lors de Pair-Verify M3: {err}") from err
 
         # 5. Traitement de M4
         m4_tlv = decode_tlv(raw_m4)
         if 0x07 in m4_tlv:
-            raise SevenhugsAuthError(f"Pair-Verify M4 a retourné l'erreur tag 0x07 = {_tlv_error(m4_tlv[0x07])}")
+            raise SmartRemoteAuthError(f"Pair-Verify M4 a retourné l'erreur tag 0x07 = {_tlv_error(m4_tlv[0x07])}")
 
         state_m4 = m4_tlv.get(0x06)
         if state_m4 not in (4, b"\x04"):
-            raise SevenhugsAuthError(f"État M4 inattendu : {state_m4!r}")
+            raise SmartRemoteAuthError(f"État M4 inattendu : {state_m4!r}")
 
         # 6. Dérivation des clés symétriques de contrôle
         self._session_write_key = hkdf_sha512(
@@ -421,8 +417,8 @@ class AsyncSmartRemoteClient:
             except (
                 aiohttp.ClientConnectionError,
                 aiohttp.ClientPayloadError,
-                SevenhugsAuthError,
-                SevenhugsConnectionError,
+                SmartRemoteAuthError,
+                SmartRemoteConnectionError,
             ) as err:
                 if failed_attempts == 1:
                     _LOGGER.error("Échec persistant de la requête %s %s après tentative de reconnexion: %s", method, path, err)
@@ -463,7 +459,7 @@ class AsyncSmartRemoteClient:
     ) -> Any:
         """Exécute l'émission brute HTTP chiffrée avec ChaCha20-Poly1305."""
         if not self._session_write_key or not self._session_read_key:
-            raise SevenhugsAuthError("Clés de session manquantes. Handshake Pair-Verify requis.")
+            raise SmartRemoteAuthError("Clés de session manquantes. Handshake Pair-Verify requis.")
 
         headers = {
             "X-UUID": str(self._controller_id),
@@ -488,7 +484,7 @@ class AsyncSmartRemoteClient:
                 ver_changed = self._update_api_version_from_headers(getattr(resp, "headers", None))
                 resp_bytes = await resp.read()
                 if resp.status == 403 and ver_changed:
-                    raise SevenhugsAuthError(
+                    raise SmartRemoteAuthError(
                         f"Version API négociée ({self._api_version}/{self._min_api_version}) suite à HTTP 403 sur {path}"
                     )
                 if resp.status == 400:
@@ -496,7 +492,7 @@ class AsyncSmartRemoteClient:
                     if rejection is not None:
                         raise SmartRemoteRequestError(path, rejection.get("code"), str(rejection.get("message", "")))
                     err_detail = self._try_decode_error_bytes(resp_bytes)
-                    raise SevenhugsAuthError(
+                    raise SmartRemoteAuthError(
                         f"Session expirée ou rejetée par la télécommande (HTTP 400){err_detail}"
                     )
                 if resp.status not in (200, 204):
@@ -504,7 +500,7 @@ class AsyncSmartRemoteClient:
                     if path == "/api/hello" and resp.status == 404:
                         return {"status": "ok", "code": 404}
                     err_detail = self._try_decode_error_bytes(resp_bytes)
-                    raise SevenhugsConnectionError(
+                    raise SmartRemoteConnectionError(
                         f"Requête HTTP {path} a retourné le statut {resp.status}{err_detail}"
                     )
                 if path == "/api/hello":
@@ -525,16 +521,16 @@ class AsyncSmartRemoteClient:
                         err,
                     )
                     self._is_verified = False
-                    raise SevenhugsAuthError(
+                    raise SmartRemoteAuthError(
                         f"Tag Poly1305 invalide lors du déchiffrement de la réponse {path} (session expirée ou réponse non authentifiée)"
                     ) from err
                 except (json.JSONDecodeError, UnicodeDecodeError) as err:
                     _LOGGER.warning("Réponse déchiffrée invalide sur %s: %s", path, err)
                     self._is_verified = False
-                    raise SevenhugsAuthError(f"Contenu déchiffré invalide sur {path}: {err}") from err
+                    raise SmartRemoteAuthError(f"Contenu déchiffré invalide sur {path}: {err}") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             self._is_verified = False
-            raise SevenhugsConnectionError(f"Erreur réseau lors de {method} {path}: {err}") from err
+            raise SmartRemoteConnectionError(f"Erreur réseau lors de {method} {path}: {err}") from err
 
     def _decrypt_request_rejection(self, resp_bytes: bytes) -> dict[str, Any] | None:
         """Erreur applicative chiffrée avec la clé de session (``{"code": ..., "message": ...}``), sinon None."""
@@ -593,20 +589,20 @@ class AsyncSmartRemoteClient:
                         headers.update(self._get_version_headers())
                         continue
                     if resp.status != 200:
-                        raise SevenhugsConnectionError(f"Pair-Setup M1 a retourné le statut HTTP {resp.status}")
+                        raise SmartRemoteConnectionError(f"Pair-Setup M1 a retourné le statut HTTP {resp.status}")
                     raw_m2 = await resp.read()
                     break
         except (TimeoutError, aiohttp.ClientError) as err:
-            raise SevenhugsConnectionError(f"Erreur réseau lors de Pair-Setup M1: {err}") from err
+            raise SmartRemoteConnectionError(f"Erreur réseau lors de Pair-Setup M1: {err}") from err
 
         m2_tlv = decode_tlv(raw_m2)
         if 0x07 in m2_tlv:
-            raise SevenhugsAuthError(f"Pair-Setup M2 a retourné l'erreur code {_tlv_error(m2_tlv[0x07])}")
+            raise SmartRemoteAuthError(f"Pair-Setup M2 a retourné l'erreur code {_tlv_error(m2_tlv[0x07])}")
 
         salt = m2_tlv.get(0x02)
         b_bytes = m2_tlv.get(0x03)
         if not salt or not b_bytes:
-            raise SevenhugsAuthError("Réponse M2 incomplète : sel ou clé B manquants")
+            raise SmartRemoteAuthError("Réponse M2 incomplète : sel ou clé B manquants")
         return salt, b_bytes
 
     async def async_pair_setup_finish(
@@ -635,18 +631,18 @@ class AsyncSmartRemoteClient:
                 url, data=m3_data, headers=headers, timeout=timeout_param
             ) as resp3:
                 if resp3.status != 200:
-                    raise SevenhugsAuthError(f"Pair-Setup M3 rejeté avec statut HTTP {resp3.status}")
+                    raise SmartRemoteAuthError(f"Pair-Setup M3 rejeté avec statut HTTP {resp3.status}")
                 raw_m4 = await resp3.read()
         except (TimeoutError, aiohttp.ClientError) as err:
-            raise SevenhugsConnectionError(f"Erreur réseau lors de Pair-Setup M3: {err}") from err
+            raise SmartRemoteConnectionError(f"Erreur réseau lors de Pair-Setup M3: {err}") from err
 
         m4_tlv = decode_tlv(raw_m4)
         if 0x07 in m4_tlv:
-            raise SevenhugsAuthError(f"Pair-Setup M4 a rejeté le code PIN (erreur {_tlv_error(m4_tlv[0x07])})")
+            raise SmartRemoteAuthError(f"Pair-Setup M4 a rejeté le code PIN (erreur {_tlv_error(m4_tlv[0x07])})")
 
         server_m2 = m4_tlv.get(0x04)
         if not server_m2 or not verify_srp_m2(a_bytes, m1_proof, shared_key_k, server_m2):
-            raise SevenhugsAuthError("Preuve serveur M2 invalide ou falsifiée")
+            raise SmartRemoteAuthError("Preuve serveur M2 invalide ou falsifiée")
 
         # 3. Dérivation des clés de session Pair-Setup
         session_key = hkdf_sha512(
@@ -687,23 +683,23 @@ class AsyncSmartRemoteClient:
                 url, data=m5_data, headers=headers, timeout=timeout_param
             ) as resp5:
                 if resp5.status != 200:
-                    raise SevenhugsAuthError(f"Pair-Setup M5 rejeté avec statut HTTP {resp5.status}")
+                    raise SmartRemoteAuthError(f"Pair-Setup M5 rejeté avec statut HTTP {resp5.status}")
                 raw_m6 = await resp5.read()
         except (TimeoutError, aiohttp.ClientError) as err:
-            raise SevenhugsConnectionError(f"Erreur réseau lors de Pair-Setup M5: {err}") from err
+            raise SmartRemoteConnectionError(f"Erreur réseau lors de Pair-Setup M5: {err}") from err
 
         m6_tlv = decode_tlv(raw_m6)
         if 0x07 in m6_tlv:
-            raise SevenhugsAuthError(f"Pair-Setup M6 a retourné une erreur {_tlv_error(m6_tlv[0x07])}")
+            raise SmartRemoteAuthError(f"Pair-Setup M6 a retourné une erreur {_tlv_error(m6_tlv[0x07])}")
 
         enc_m6 = m6_tlv.get(0x05)
         if not enc_m6:
-            raise SevenhugsAuthError("M6 incomplet : données chiffrées absentes")
+            raise SmartRemoteAuthError("M6 incomplet : données chiffrées absentes")
 
         try:
             dec_m6 = ChaCha20Poly1305(session_key).decrypt(NONCE_PS_MSG06, enc_m6, None)
         except Exception as err:
-            raise SevenhugsAuthError(f"Échec de déchiffrement de M6 : {err}") from err
+            raise SmartRemoteAuthError(f"Échec de déchiffrement de M6 : {err}") from err
         sub_m6 = decode_tlv(dec_m6)
 
         remote_id = sub_m6.get(0x01, b"").decode("utf-8", errors="replace")
@@ -750,19 +746,19 @@ class AsyncSmartRemoteClient:
         """Automatise l'assistant Lua /api/devices/sevenhugs.control.webhooks/setup avec cookie 7HUGS_SID."""
         manifests = await self.async_request("GET", "/api/manifests")
         if not isinstance(manifests, list):
-            raise SevenhugsConnectionError("Format inattendu pour la liste des manifestes")
+            raise SmartRemoteConnectionError("Format inattendu pour la liste des manifestes")
 
         webhooks_manifest = next(
             (m for m in manifests if isinstance(m, dict) and m.get("id") == "sevenhugs.control.webhooks"),
             None,
         )
         if not webhooks_manifest:
-            raise SevenhugsConnectionError("Manifeste 'sevenhugs.control.webhooks' introuvable")
+            raise SmartRemoteConnectionError("Manifeste 'sevenhugs.control.webhooks' introuvable")
 
         manifest_payload = {k: v for k, v in webhooks_manifest.items() if k != "discover"}
         redirect_resp = await self.async_request("POST", "/api/devices", manifest_payload)
         if not isinstance(redirect_resp, dict) or "url" not in redirect_resp:
-            raise SevenhugsConnectionError(f"Échec de l'initialisation de l'assistant Webhooks: {redirect_resp}")
+            raise SmartRemoteConnectionError(f"Échec de l'initialisation de l'assistant Webhooks: {redirect_resp}")
 
         setup_path = redirect_resp["url"]
         if (
@@ -775,7 +771,7 @@ class AsyncSmartRemoteClient:
             or "@" in setup_path
             or any(ch.isspace() for ch in setup_path)
         ):
-            raise SevenhugsAuthError(
+            raise SmartRemoteAuthError(
                 f"Chemin d'assistant Lua rejeté pour raison de sécurité: {setup_path!r}"
             )
         setup_url = f"http://{self.host}{setup_path}"
@@ -791,7 +787,7 @@ class AsyncSmartRemoteClient:
                 elif hasattr(r, "cookies") and "7HUGS_SID" in r.cookies:
                     cookie_sid = f"7HUGS_SID={r.cookies['7HUGS_SID'].value}"
         except (TimeoutError, aiohttp.ClientError) as err:
-            raise SevenhugsConnectionError(f"Impossible d'accéder à l'URL d'assistant {setup_url}: {err}") from err
+            raise SmartRemoteConnectionError(f"Impossible d'accéder à l'URL d'assistant {setup_url}: {err}") from err
 
         async def post_lua(payload_data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             nonlocal cookie_sid
@@ -842,7 +838,7 @@ class AsyncSmartRemoteClient:
 
         st_done, _ = await post_lua({"state": "done"})
         if st_done not in (200, 204):
-            raise SevenhugsConnectionError(f"Validation finale de l'assistant Webhooks échouée ({st_done})")
+            raise SmartRemoteConnectionError(f"Validation finale de l'assistant Webhooks échouée ({st_done})")
         return True
 
     async def _async_load_devices_map(self) -> dict[tuple[str, str], dict[str, Any]]:

@@ -23,7 +23,7 @@ try:
 except ImportError:  # Home Assistant antérieur à probatio, le fork de voluptuous qu'il utilise désormais
     import voluptuous as vol  # type: ignore[no-redef]
 
-from .client import AsyncSmartRemoteClient, SevenhugsAuthError, SevenhugsConnectionError
+from .client import AsyncSmartRemoteClient, SmartRemoteAuthError, SmartRemoteConnectionError
 from .const import (
     CONF_API_VERSION,
     CONF_AUTO_SYNC_WEBHOOKS,
@@ -218,7 +218,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.b_bytes = b_bytes
                 return await self.async_step_pair_pin()
 
-            except SevenhugsConnectionError as err:
+            except SmartRemoteConnectionError as err:
                 err_msg = str(err).lower()
                 if "500" in err_msg or "busy" in err_msg:
                     errors["base"] = ERROR_REMOTE_BUSY
@@ -373,10 +373,10 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except AbortFlow:
                 await self._async_close_pair_client()
                 raise
-            except SevenhugsAuthError as err:
+            except SmartRemoteAuthError as err:
                 _LOGGER.warning("Authentification refusée lors de pair_pin: %s", err)
                 errors["base"] = ERROR_INVALID_PIN
-            except SevenhugsConnectionError as err:
+            except SmartRemoteConnectionError as err:
                 _LOGGER.error("Erreur de connexion lors de pair_pin: %s", err)
                 errors["base"] = ERROR_PAIRING_FAILED
             except Exception as err:
@@ -444,7 +444,7 @@ class SmartRemoteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
         """Retourne le gestionnaire d'options."""
-        return SmartRemoteOptionsFlowHandler(config_entry)
+        return SmartRemoteOptionsFlowHandler()
 
     async def _async_probe_host(self, host: str, port: int) -> bool:
         """Vérifie la joignabilité d'un hôte sur le port HTTP 80 et détecte X-Version / X-Min-Version."""
@@ -512,18 +512,13 @@ async def _async_close_client_and_session(
 class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
     """Gestionnaire d'options avancées pour Smart Remote Rebirth."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry | None = None) -> None:
-        """Initialise le gestionnaire d'options (compatible HA 2024.11+ / 2025+)."""
+    def __init__(self) -> None:
+        """Initialise le gestionnaire d'options ; Home Assistant fournit ``config_entry`` après l'initialisation."""
         super().__init__()
-        self._config_entry_ref = config_entry
         self._initial_remote_ids: list[str] | None = None
         self._pending_options: dict[str, Any] = {}
         self._selected_custom_device: str = ""
         self._menu_device_map: dict[int, str] = {}
-        try:
-            self.config_entry = config_entry  # type: ignore[misc, assignment]
-        except Exception:
-            pass
 
     def __getattr__(self, name: str) -> Any:
         """Résout dynamiquement les étapes 1-clic async_step_custom_device_<idx> du menu principal."""
@@ -570,13 +565,11 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         return client, (list(carousel) if isinstance(carousel, list) else [])
 
     @property
-    def _entry(self) -> Any:
-        """Retourne la ConfigEntry associée de manière compatible toutes versions HA."""
-        if self._config_entry_ref is not None:
-            return self._config_entry_ref
+    def _entry(self) -> config_entries.ConfigEntry | None:
+        """La ConfigEntry du flux, ou None si elle a disparu entre-temps."""
         try:
             return self.config_entry
-        except Exception:
+        except (config_entries.UnknownEntry, ValueError):
             return None
 
     def _get_remote_carousel_options(self, exclude_webhooks: bool = False) -> list[selector.SelectOptionDict]:
@@ -615,40 +608,16 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
 
     def _get_ha_entity_options(self, selected_entities: list[str]) -> list[selector.SelectOptionDict]:
         """Construit les options de sélection pour toutes les entités Home Assistant éligibles."""
-        hass = getattr(self, "hass", None)
         allowed_domains = set(DEFAULT_EXPOSED_DOMAINS)
         entity_map: dict[str, str] = {}
 
-        if hass is not None and hasattr(hass, "states"):
-            states_obj = hass.states
-            all_states: list[Any] = []
-            try:
-                if hasattr(states_obj, "async_all"):
-                    res = states_obj.async_all()
-                    if isinstance(res, list):
-                        all_states = res
-                elif hasattr(states_obj, "_states") and isinstance(states_obj._states, Mapping):
-                    all_states = list(states_obj._states.values())
-            except Exception:
-                all_states = []
-
-            for state in all_states:
-                ent_id = getattr(state, "entity_id", None)
-                if not isinstance(ent_id, str) or "." not in ent_id:
-                    continue
-                domain = ent_id.partition(".")[0].lower()
-                if domain not in allowed_domains:
-                    continue
-                attrs = getattr(state, "attributes", None)
-                friendly = (
-                    attrs.get("friendly_name")
-                    if isinstance(attrs, Mapping) and attrs.get("friendly_name")
-                    else getattr(state, "name", None)
-                )
-                if isinstance(friendly, str) and friendly.strip() and friendly.strip() != ent_id:
-                    entity_map[ent_id] = f"🏠 {friendly.strip()} ({ent_id})"
-                else:
-                    entity_map[ent_id] = f"🏠 {ent_id}"
+        for state in self.hass.states.async_all(allowed_domains):
+            ent_id = state.entity_id
+            friendly = state.attributes.get("friendly_name") or state.name
+            if isinstance(friendly, str) and friendly.strip() and friendly.strip() != ent_id:
+                entity_map[ent_id] = f"🏠 {friendly.strip()} ({ent_id})"
+            else:
+                entity_map[ent_id] = f"🏠 {ent_id}"
 
         # Garantit que les entités déjà sélectionnées sont toujours présentes dans les options
         for ent_id in selected_entities:
@@ -1047,6 +1016,3 @@ class SmartRemoteOptionsFlowHandler(config_entries.OptionsFlow):
         )
 
 
-# Alias rétro-compatibles
-SevenhugsConfigFlow = SmartRemoteConfigFlow
-SevenhugsOptionsFlowHandler = SmartRemoteOptionsFlowHandler

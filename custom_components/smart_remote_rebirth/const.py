@@ -74,7 +74,6 @@ DEFAULT_TRIGGER_RESYNC: bool = False
 
 # Webhooks et événements (Phase 4 / R1 & R2)
 EVENT_BUTTON_PRESSED = "smart_remote_button_pressed"
-EVENT_SEVENHUGS_BUTTON_PRESSED = "smart_remote_button_pressed"  # Alias rétro-compatible
 WEBHOOK_ID_PREFIX = "smart_remote_"
 # Identifiant secret du webhook (préfixe + entry_id + jeton aléatoire), persisté dans entry.data
 CONF_WEBHOOK_ID = "webhook_id"

@@ -1,8 +1,8 @@
-"""Tests unitaires et asynchrones pour SevenhugsBaseEntity et les plateformes diagnostiques (Phase 3 - R2, R3, R4 & R5).
+"""Tests unitaires et asynchrones pour SmartRemoteBaseEntity et les plateformes diagnostiques (Phase 3 - R2, R3, R4 & R5).
 
 Couvre l'intégralité des spécifications des entités et plateformes :
-1. SevenhugsBaseEntity (entity.py) :
-   - Héritage de CoordinatorEntity[SevenhugsDataUpdateCoordinator].
+1. SmartRemoteBaseEntity (entity.py) :
+   - Héritage de CoordinatorEntity[SmartRemoteDataUpdateCoordinator].
    - Propriété _attr_has_entity_name = True (Bronze standard Home Assistant).
    - Rattachement Device Registry (DeviceInfo : identifiers, manufacturer, model, name, sw_version, hw_version, connections).
    - Unique ID format : {serial_number}_{entity_key}.
@@ -17,15 +17,15 @@ Couvre l'intégralité des spécifications des entités et plateformes :
 3. Plateforme Binary Sensor (binary_sensor.py) :
    - PARALLEL_UPDATES = 0.
    - SevenhugsChargingBinarySensor : BinarySensorDeviceClass.BATTERY_CHARGING, EntityCategory.DIAGNOSTIC, attribut docked.
-   - SevenhugsConnectivityBinarySensor : BinarySensorDeviceClass.CONNECTIVITY, EntityCategory.DIAGNOSTIC.
+   - SmartRemoteConnectivityBinarySensor : BinarySensorDeviceClass.CONNECTIVITY, EntityCategory.DIAGNOSTIC.
      * INVARIANT CRITIQUE : available = True constant même lors des pannes pour rapporter l'état 'off'.
      * is_on = coordinator.is_connected, extra_state_attributes avec consecutive_failures.
    - async_setup_entry : résolution du coordinateur et enregistrement des 2 capteurs binaires.
 4. Plateforme Button (button.py) :
    - PARALLEL_UPDATES = 0.
-   - SevenhugsForceSyncButton : EntityCategory.DIAGNOSTIC, async_press appelant async_request_refresh.
-   - SevenhugsPingButton : EntityCategory.DIAGNOSTIC, async_press (/api/hello puis refresh).
-   - SevenhugsBackupConfigButton : EntityCategory.DIAGNOSTIC, async_press (/api/config), extra_state_attributes.
+   - SmartRemoteForceSyncButton : EntityCategory.DIAGNOSTIC, async_press appelant async_request_refresh.
+   - SmartRemotePingButton : EntityCategory.DIAGNOSTIC, async_press (/api/hello puis refresh).
+   - SmartRemoteBackupConfigButton : EntityCategory.DIAGNOSTIC, async_press (/api/config), extra_state_attributes.
    - Matrice exhaustive de traduction d'exceptions vers HomeAssistantError.
    - async_setup_entry : résolution du coordinateur et enregistrement des 3 boutons.
 5. Cycle de vie et intégration multi-plateformes (__init__.py) :
@@ -58,7 +58,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    SevenhugsDataUpdateCoordinator,
+    SmartRemoteDataUpdateCoordinator,
 )
 from custom_components.smart_remote_rebirth.binary_sensor import (
     PARALLEL_UPDATES as BINARY_SENSOR_PARALLEL_UPDATES,
@@ -67,14 +67,14 @@ from custom_components.smart_remote_rebirth.binary_sensor import (
 )
 from custom_components.smart_remote_rebirth.button import (
     PARALLEL_UPDATES as BUTTON_PARALLEL_UPDATES,
-    SevenhugsBackupConfigButton,
-    SevenhugsForceSyncButton,
-    SevenhugsPingButton,
+    SmartRemoteBackupConfigButton,
+    SmartRemoteForceSyncButton,
+    SmartRemotePingButton,
     async_setup_entry as button_setup_entry,
 )
 from custom_components.smart_remote_rebirth.client import (
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
+    SmartRemoteAuthError,
+    SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_HOST,
@@ -83,7 +83,7 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_SERIAL_NUMBER,
 )
 from custom_components.smart_remote_rebirth.entity import (
-    SevenhugsBaseEntity,
+    SmartRemoteBaseEntity,
 )
 from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from tests.unittest_compat import UnittestAssertions
@@ -138,8 +138,8 @@ class MockSmartRemoteClientForEntities:
         pass
 
 
-class TestSevenhugsBaseEntity(UnittestAssertions):
-    """Vérifie le comportement de SevenhugsBaseEntity et son rattachement Device Registry."""
+class TestSmartRemoteBaseEntity(UnittestAssertions):
+    """Vérifie le comportement de SmartRemoteBaseEntity et son rattachement Device Registry."""
 
     @pytest.fixture(autouse=True)
     async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
@@ -161,14 +161,14 @@ class TestSevenhugsBaseEntity(UnittestAssertions):
             },
             unique_id="SR1A_ENTITIES_999",
         )
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.client, self.entry)
         await self.coord.async_refresh()
         yield
 
 
     async def test_base_entity_inheritance_and_flags(self) -> None:
         """Vérifie l'héritage de CoordinatorEntity et les drapeaux has_entity_name et should_poll."""
-        entity = SevenhugsBaseEntity(self.coord, self.entry, "test_feature")
+        entity = SmartRemoteBaseEntity(self.coord, self.entry, "test_feature")
         self.assertIsInstance(entity, CoordinatorEntity)
         self.assertTrue(entity.has_entity_name)
         self.assertFalse(entity.should_poll)
@@ -181,13 +181,13 @@ class TestSevenhugsBaseEntity(UnittestAssertions):
 
     async def test_base_entity_availability_logic(self) -> None:
         """Vérifie que la disponibilité de l'entité dépend de last_update_success du coordinateur."""
-        entity = SevenhugsBaseEntity(self.coord, self.entry, "feature_y")
+        entity = SmartRemoteBaseEntity(self.coord, self.entry, "feature_y")
 
         # Nominal -> disponible
         self.assertTrue(entity.available)
 
         # Échec toléré de veille (1er et 2ème échec) -> last_update_success reste True -> available reste True
-        self.client.side_effects["/api/settings"] = SevenhugsConnectionError("Sleep")
+        self.client.side_effects["/api/settings"] = SmartRemoteConnectionError("Sleep")
         await self.coord.async_refresh()
         self.assertEqual(self.coord.consecutive_failures, 1)
         self.assertTrue(entity.available)
@@ -236,7 +236,7 @@ class TestSevenhugsBinarySensorPlatform(UnittestAssertions):
             unique_id="SR1A_BSENSOR_456",
         )
         self.client.default_responses["/api/settings"]["serial_number"] = "SR1A_BSENSOR_456"
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.client, self.entry)
         await self.coord.async_refresh()
         yield
 
@@ -260,7 +260,7 @@ class TestSevenhugsBinarySensorPlatform(UnittestAssertions):
         self.assertEqual(sensor.extra_state_attributes, {"consecutive_failures": 0})
 
         # 2. Veille tolérée (échecs 1 et 2)
-        self.client.side_effects["/api/settings"] = SevenhugsConnectionError("Sleep")
+        self.client.side_effects["/api/settings"] = SmartRemoteConnectionError("Sleep")
         await self.coord.async_refresh()
         self.assertTrue(sensor.available)
         self.assertTrue(sensor.is_on)
@@ -329,7 +329,7 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
             unique_id="SR1A_BUTTON_789",
         )
         self.client.default_responses["/api/settings"]["serial_number"] = "SR1A_BUTTON_789"
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.client, self.entry)
         await self.coord.async_refresh()
         yield
 
@@ -341,7 +341,7 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
 
     async def test_ping_button_nominal_sequence(self) -> None:
         """Vérifie le séquencement nominal du bouton Ping : /api/hello puis rafraîchissement."""
-        button = SevenhugsPingButton(self.coord, self.entry)
+        button = SmartRemotePingButton(self.coord, self.entry)
         self.assertIsInstance(button, ButtonEntity)
         self.assertEqual(button.entity_category, EntityCategory.DIAGNOSTIC)
         self.assertEqual(button.unique_id, "SR1A_BUTTON_789_ping")
@@ -353,17 +353,17 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
 
     async def test_ping_button_error_translations(self) -> None:
         """Vérifie la matrice de traduction d'erreurs pour le bouton Ping."""
-        button = SevenhugsPingButton(self.coord, self.entry)
+        button = SmartRemotePingButton(self.coord, self.entry)
 
-        # 1. SevenhugsAuthError
-        self.client.side_effects["/api/hello"] = SevenhugsAuthError("Session invalid")
+        # 1. SmartRemoteAuthError
+        self.client.side_effects["/api/hello"] = SmartRemoteAuthError("Session invalid")
         with self.assertRaises(HomeAssistantError) as ctx1:
             await button.async_press()
         self.assertEqual(ctx1.exception.translation_key, "ping_auth_failed")
 
         # 2. Erreurs réseau / communication (_COMMUNICATION_ERRORS)
         for net_err in [
-            SevenhugsConnectionError("Network disconnected"),
+            SmartRemoteConnectionError("Network disconnected"),
             TimeoutError("Socket timeout"),
             ConnectionResetError("RST packet"),
             OSError("Host down"),
@@ -382,16 +382,16 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
 
     async def test_backup_config_button_error_translations(self) -> None:
         """Vérifie la matrice de traduction d'erreurs pour le bouton Backup."""
-        button = SevenhugsBackupConfigButton(self.coord, self.entry)
+        button = SmartRemoteBackupConfigButton(self.coord, self.entry)
 
-        # 1. SevenhugsAuthError
-        self.client.side_effects["/api/config"] = SevenhugsAuthError("Token expired")
+        # 1. SmartRemoteAuthError
+        self.client.side_effects["/api/config"] = SmartRemoteAuthError("Token expired")
         with self.assertRaises(HomeAssistantError) as ctx1:
             await button.async_press()
         self.assertEqual(ctx1.exception.translation_key, "backup_auth_failed")
 
         # 2. Erreurs réseau
-        self.client.side_effects["/api/config"] = SevenhugsConnectionError("Connection timeout")
+        self.client.side_effects["/api/config"] = SmartRemoteConnectionError("Connection timeout")
         with self.assertRaises(HomeAssistantError) as ctx2:
             await button.async_press()
         self.assertEqual(ctx2.exception.translation_key, "backup_unreachable")
@@ -413,7 +413,7 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
         classes = {type(e) for e in added_entities}
         self.assertEqual(
             classes,
-            {SevenhugsForceSyncButton, SevenhugsPingButton, SevenhugsBackupConfigButton},
+            {SmartRemoteForceSyncButton, SmartRemotePingButton, SmartRemoteBackupConfigButton},
         )
 
 

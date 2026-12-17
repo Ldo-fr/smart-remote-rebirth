@@ -1,7 +1,7 @@
 """Entité de base pour l'intégration Sevenhugs Smart Remote (SR1A).
 
-Fournit SevenhugsBaseEntity qui gère :
-- L'héritage de CoordinatorEntity[SevenhugsDataUpdateCoordinator]
+Fournit SmartRemoteBaseEntity qui gère :
+- L'héritage de CoordinatorEntity[SmartRemoteDataUpdateCoordinator]
 - La conformité avec la règle has_entity_name = True (Bronze standard Home Assistant)
 - Le rattachement au Device Registry de Home Assistant (DeviceInfo)
 - La génération d'un identifiant unique immuable (_attr_unique_id)
@@ -128,5 +128,3 @@ class SmartRemoteBaseEntity(CoordinatorEntity[SmartRemoteDataUpdateCoordinator])
         return self.coordinator.data or {}
 
 
-# Alias rétro-compatible
-SevenhugsBaseEntity = SmartRemoteBaseEntity

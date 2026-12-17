@@ -53,7 +53,7 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 import pytest
 
 from custom_components.smart_remote_rebirth.config_flow import (
-    SevenhugsConfigFlow,
+    SmartRemoteConfigFlow,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_HOST,
@@ -163,7 +163,7 @@ class TestAdversarialPinFuzzing(UnittestAssertions):
 
 
 
-    async def _init_flow_to_pin_step(self, hass: HomeAssistant | None = None) -> SevenhugsConfigFlow:
+    async def _init_flow_to_pin_step(self, hass: HomeAssistant | None = None) -> SmartRemoteConfigFlow:
         """Initialise un flux jusqu'à l'étape pair_pin."""
         flow = new_config_flow(self.hass)
         flow.hass = hass or self.hass
@@ -777,7 +777,7 @@ class TestAdversarialLatencyAndEventLoop(UnittestAssertions):
         await server.start()
         try:
 
-            async def run_pair_init(idx: int) -> SevenhugsConfigFlow:
+            async def run_pair_init(idx: int) -> SmartRemoteConfigFlow:
                 f = new_config_flow(self.hass)
                 f.hass = self.hass
                 f.host = server.host

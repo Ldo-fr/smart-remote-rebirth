@@ -1,4 +1,4 @@
-"""Tests unitaires et asynchrones pour SevenhugsDataUpdateCoordinator (Phase 3 - R1 & R5).
+"""Tests unitaires et asynchrones pour SmartRemoteDataUpdateCoordinator (Phase 3 - R1 & R5).
 
 Couvre l'intégralité des spécifications et exigences du coordinateur :
 1. Héritage de DataUpdateCoordinator et configuration nominale (intervalle 60s, résolution du nom).
@@ -15,11 +15,11 @@ Couvre l'intégralité des spécifications et exigences du coordinateur :
    - Maintien de l'indisponibilité aux échecs 4 et au-delà avec conservation intégrale du cache.
    - Rétablissement nominal immédiat lors du retour de la télécommande.
    - Matrice exhaustive des exceptions réseau tolérées (_NETWORK_ERRORS).
-4. Réveil événementiel (async_wake_up / async_handle_wake_up) :
+4. Réveil événementiel (async_handle_wake_up) :
    - Réinitialisation immédiate du compteur d'échecs consécutifs à 0.
    - Déclenchement d'un rafraîchissement immédiat de l'état.
 5. Gestion des erreurs d'authentification :
-   - Traduction stricte de SevenhugsAuthError en ConfigEntryAuthFailed.
+   - Traduction stricte de SmartRemoteAuthError en ConfigEntryAuthFailed.
    - Non-absorption par la résilience veille.
 6. Comportement au démarrage à froid (Cold Start) :
    - Échec initial sans cache mémoire préalable levant immédiatement UpdateFailed.
@@ -47,8 +47,8 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth.client import (
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
+    SmartRemoteAuthError,
+    SmartRemoteConnectionError,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_HOST,
@@ -60,7 +60,7 @@ from custom_components.smart_remote_rebirth.const import (
 )
 from custom_components.smart_remote_rebirth.coordinator import (
     DEFAULT_COORDINATOR_UPDATE_INTERVAL,
-    SevenhugsDataUpdateCoordinator,
+    SmartRemoteDataUpdateCoordinator,
 )
 from tests.unittest_compat import UnittestAssertions
 
@@ -108,7 +108,7 @@ class MockSmartRemoteClientForCoordinator:
 
 
 class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
-    """Vérifie l'initialisation et la configuration du SevenhugsDataUpdateCoordinator."""
+    """Vérifie l'initialisation et la configuration du SmartRemoteDataUpdateCoordinator."""
 
     @pytest.fixture(autouse=True)
     async def _ha_setup(self, hass: HomeAssistant, socket_enabled: None) -> AsyncIterator[None]:
@@ -133,7 +133,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
 
     async def test_coordinator_inheritance_and_defaults(self) -> None:
         """Vérifie que la classe hérite de DataUpdateCoordinator et applique les valeurs par défaut."""
-        coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         self.assertIsInstance(coord, DataUpdateCoordinator)
         self.assertEqual(coord.name, "smart_remote_rebirth_a06fe048b48b")
         self.assertEqual(coord.update_interval, timedelta(seconds=60))
@@ -145,7 +145,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
     def test_coordinator_name_resolution_hierarchy(self) -> None:
         """Vérifie la hiérarchie de résolution du nom (unique_id -> serial_number -> entry_id)."""
         # 1. Unique ID
-        coord1 = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        coord1 = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         self.assertEqual(coord1.name, "smart_remote_rebirth_a06fe048b48b")
 
         # 2. CONF_SERIAL_NUMBER sans unique_id
@@ -156,7 +156,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
             data={CONF_SERIAL_NUMBER: "serial_from_data"},
             unique_id=None,
         )
-        coord2 = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, entry_no_uid)
+        coord2 = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, entry_no_uid)
         self.assertEqual(coord2.name, "smart_remote_rebirth_serial_from_data")
 
         # 3. Fallback entry_id
@@ -167,7 +167,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
             data={},
             unique_id=None,
         )
-        coord3 = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, entry_fallback)
+        coord3 = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, entry_fallback)
         self.assertEqual(coord3.name, "smart_remote_rebirth_entry_id_fallback_999")
 
     def test_polling_interval_options_and_fallbacks(self) -> None:
@@ -180,7 +180,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
             data={CONF_POLLING_INTERVAL: 45},
             options={CONF_POLLING_INTERVAL: 120},
         )
-        coord1 = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, entry_options)
+        coord1 = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, entry_options)
         self.assertEqual(coord1.update_interval, timedelta(seconds=120))
 
         # Data quand pas d'options
@@ -191,7 +191,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
             data={CONF_POLLING_INTERVAL: 30},
             options={},
         )
-        coord2 = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, entry_data)
+        coord2 = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, entry_data)
         self.assertEqual(coord2.update_interval, timedelta(seconds=30))
 
         # Valeurs invalides : 0, négatives, non-numériques -> repli à 60s
@@ -203,7 +203,7 @@ class TestSevenhugsDataUpdateCoordinatorInit(UnittestAssertions):
                 data={},
                 options={CONF_POLLING_INTERVAL: invalid_val},
             )
-            coord3 = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, entry_invalid)
+            coord3 = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, entry_invalid)
             self.assertEqual(coord3.update_interval, timedelta(seconds=DEFAULT_COORDINATOR_UPDATE_INTERVAL))
 
 
@@ -228,7 +228,7 @@ class TestSevenhugsDataUpdateCoordinatorTelemetry(UnittestAssertions):
             unique_id="a06fe048b48b",
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         yield
 
 
@@ -279,7 +279,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(UnittestAssertions):
             unique_id="a06fe048b48b",
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         # Établir un premier état nominal en cache
         await self.coord.async_refresh()
         self.assertTrue(self.coord.last_update_success)
@@ -293,7 +293,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(UnittestAssertions):
         initial_cache = dict(self.coord.cached_data)
 
         # --- Échec 1 : Coupure réseau transitoire ---
-        self.mock_client.side_effect = SevenhugsConnectionError("Connection lost (deep sleep)")
+        self.mock_client.side_effect = SmartRemoteConnectionError("Connection lost (deep sleep)")
         await self.coord.async_refresh()
 
         self.assertEqual(self.coord.consecutive_failures, 1)
@@ -314,7 +314,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(UnittestAssertions):
 
     async def test_sleep_resilience_third_failure_raises_update_failed_and_marks_unavailable(self) -> None:
         """Vérifie qu'au 3ème échec consécutif, UpdateFailed est levé et is_connected bascule à False."""
-        self.mock_client.side_effect = SevenhugsConnectionError("Socket offline")
+        self.mock_client.side_effect = SmartRemoteConnectionError("Socket offline")
 
         # Échec 1
         await self.coord.async_refresh()
@@ -339,7 +339,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(UnittestAssertions):
 
     async def test_sleep_resilience_subsequent_failures_maintain_unavailable_and_cache(self) -> None:
         """Vérifie que les échecs 4 et 5 maintiennent l'indisponibilité et conservent le cache."""
-        self.mock_client.side_effect = SevenhugsConnectionError("Remote offline")
+        self.mock_client.side_effect = SmartRemoteConnectionError("Remote offline")
 
         for _ in range(5):
             await self.coord.async_refresh()
@@ -373,7 +373,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(UnittestAssertions):
     async def test_network_errors_matrix(self) -> None:
         """Vérifie que chaque type d'exception dans _NETWORK_ERRORS incrémente le compteur."""
         error_types = [
-            SevenhugsConnectionError("Sevenhugs connection broken"),
+            SmartRemoteConnectionError("Sevenhugs connection broken"),
             TimeoutError("Built-in timeout"),
             TimeoutError("Asyncio timeout"),
             ConnectionError("Standard connection error"),
@@ -385,7 +385,7 @@ class TestSevenhugsDataUpdateCoordinatorSleepResilience(UnittestAssertions):
 
         for err in error_types:
             self.mock_client.side_effect = None
-            coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+            coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
             await coord.async_refresh()  # Init cache
             self.mock_client.side_effect = err
             await coord.async_refresh()
@@ -420,13 +420,13 @@ class TestSevenhugsDataUpdateCoordinatorAuthAndColdStart(UnittestAssertions):
             unique_id="a06fe048b48b",
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         yield
 
 
     async def test_auth_error_translates_to_config_entry_auth_failed(self) -> None:
-        """Vérifie que SevenhugsAuthError lève ConfigEntryAuthFailed immédiatement sans tolérance veille."""
-        self.mock_client.side_effect = SevenhugsAuthError("Session expired on remote")
+        """Vérifie que SmartRemoteAuthError lève ConfigEntryAuthFailed immédiatement sans tolérance veille."""
+        self.mock_client.side_effect = SmartRemoteAuthError("Session expired on remote")
 
         with self.assertRaises(ConfigEntryAuthFailed):
             await self.coord._async_update_data()
@@ -438,8 +438,8 @@ class TestSevenhugsDataUpdateCoordinatorAuthAndColdStart(UnittestAssertions):
 
     async def test_cold_start_network_failure_raises_update_failed_immediately(self) -> None:
         """Vérifie qu'une défaillance au démarrage à froid (sans cache préalable) lève UpdateFailed au 1er échec."""
-        fresh_coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
-        self.mock_client.side_effect = SevenhugsConnectionError("Connection refused on boot")
+        fresh_coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        self.mock_client.side_effect = SmartRemoteConnectionError("Connection refused on boot")
 
         with self.assertRaises(UpdateFailed) as ctx:
             await fresh_coord._async_update_data()
@@ -478,7 +478,7 @@ class TestSevenhugsDataUpdateCoordinatorProperties(UnittestAssertions):
             unique_id="sn_prop_test_123",
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         await self.coord.async_refresh()
         yield
 
@@ -531,7 +531,7 @@ class TestSevenhugsDataUpdateCoordinatorListeners(UnittestAssertions):
             },
         )
         self.mock_client = MockSmartRemoteClientForCoordinator()
-        self.coord = SevenhugsDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
+        self.coord = SmartRemoteDataUpdateCoordinator(self.hass, self.mock_client, self.entry)
         yield
 
 

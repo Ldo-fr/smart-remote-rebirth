@@ -147,18 +147,18 @@ Tous les identifiants exposés dans Home Assistant utilisent exclusivement le pr
 | **Événement Bus Home Assistant (`EVENT_BUTTON_PRESSED`)** | `"smart_remote_button_pressed"` | `const.py` / `webhook.py` |
 
 ### 4.2. Convention de Nommage des Classes Python (`SmartRemote*`)
-Pour éviter toute ambiguïté et maintenir une cohérence totale avec le domaine `smart_remote_rebirth` et la clause de non-affiliation, les classes internes du composant suivent la convention **`SmartRemote*`** (cible v0.5) :
+Pour éviter toute ambiguïté et maintenir une cohérence totale avec le domaine `smart_remote_rebirth` et la clause de non-affiliation, les classes internes du composant suivent la convention **`SmartRemote*`**. Les anciens alias `Sevenhugs*` ont été retirés :
 
-| Rôle | Nom Canonique Cible (`SmartRemote*`) | Alias Rétro-compatible (Déprécié) |
-| :--- | :--- | :--- |
-| **Client HTTP & Crypto** | `AsyncSmartRemoteClient` | — |
-| **Exceptions Client** | `SmartRemoteError`, `SmartRemoteAuthError`, `SmartRemoteConnectionError` | `SevenhugsError`, `SevenhugsAuthError`, `SevenhugsConnectionError` |
-| **Coordinateur de données** | `SmartRemoteDataUpdateCoordinator` | `SevenhugsDataUpdateCoordinator` |
-| **Flux de configuration** | `SmartRemoteConfigFlow`, `SmartRemoteOptionsFlow` | `SevenhugsConfigFlow`, `SevenhugsOptionsFlow` |
-| **Entité de base** | `SmartRemoteBaseEntity` | `SevenhugsBaseEntity` |
-| **Capteur binaire** | `SmartRemoteConnectivityBinarySensor` | `SevenhugsConnectivityBinarySensor` |
-| **Boutons de maintenance** | `SmartRemoteForceSyncButton`, `SmartRemotePingButton`, `SmartRemoteBackupConfigButton` | `SevenhugsForceSyncButton`, `SevenhugsPingButton`, `SevenhugsBackupConfigButton` |
-| **Injecteur Lua** | `SmartRemoteLuaInjector` | `SevenhugsLuaInjector` |
+| Rôle | Classe |
+| :--- | :--- |
+| **Client HTTP & Crypto** | `AsyncSmartRemoteClient` |
+| **Exceptions Client** | `SmartRemoteError`, `SmartRemoteAuthError`, `SmartRemoteConnectionError` |
+| **Coordinateur de données** | `SmartRemoteDataUpdateCoordinator` |
+| **Flux de configuration** | `SmartRemoteConfigFlow`, `SmartRemoteOptionsFlow` |
+| **Entité de base** | `SmartRemoteBaseEntity` |
+| **Capteur binaire** | `SmartRemoteConnectivityBinarySensor` |
+| **Boutons de maintenance** | `SmartRemoteForceSyncButton`, `SmartRemotePingButton`, `SmartRemoteBackupConfigButton` |
+| **Injecteur Lua** | `SmartRemoteLuaInjector` |
 
 ### 4.3. Contrat du Payload Webhook Entrant
 Lorsqu'un utilisateur appuie sur un bouton généré sur l'écran tactile de la télécommande, celle-ci émet une requête HTTP `POST` (ou `PUT`) vers `http://<HA_IP>:8123/api/webhook/smart_remote_{entry_id}_{secret}` :
@@ -247,7 +247,7 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 2. **Gestion unifiée dans l'Options Flow** :
    - Permet d'ajouter/retirer les entités Home Assistant à injecter sur la télécommande.
    - Permet de supprimer définitivement de la télécommande les anciens appareils ou groupes d'appareils (`DELETE /api/devices`, `DELETE /api/components-groups`, et nettoyage de `carousel_order` via `PATCH /api/settings`).
-3. **Automatisation de la machine à états Lua (`SevenhugsLuaInjector` / `SmartRemoteLuaInjector`)** :
+3. **Automatisation de la machine à états Lua (`SmartRemoteLuaInjector`)** :
    - Remplace proprement les anciens appareils `sevenhugs.control.webhooks` du carrousel pour éviter les doublons.
    - Pilote la machine à états `/api/devices/sevenhugs.control.webhooks/setup` avec le cookie de session `7HUGS_SID` (`connect` $\rightarrow$ `main_page` $\rightarrow$ `add_choice` $\rightarrow$ `advanced_add_edit` $\rightarrow$ `post_advanced_add_edit` $\rightarrow$ `done`).
    - En cas de télécommande en veille lors de la synchronisation, absorbe l'erreur sans crash et active `_pending_resync = True`.

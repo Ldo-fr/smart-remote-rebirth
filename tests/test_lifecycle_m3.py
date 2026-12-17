@@ -1,7 +1,7 @@
 """Tests unitaires et d'intégration pour Milestone 3 (Cycle de vie, coordinateur et localisation).
 
 Valide :
-1. Initialisation de AsyncSmartRemoteClient et SevenhugsDataUpdateCoordinator dans async_setup_entry.
+1. Initialisation de AsyncSmartRemoteClient et SmartRemoteDataUpdateCoordinator dans async_setup_entry.
 2. Premier rafraîchissement d'état initial (first_refresh) et stockage dual dans SevenhugsData.
 3. Forwarding de la configuration aux plateformes déclarées dans PLATFORMS.
 4. Nettoyage ordonné et déchargement des plateformes dans async_unload_entry avec idempotence.

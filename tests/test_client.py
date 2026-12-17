@@ -3,7 +3,7 @@
 Valide :
 - Latence matérielle de 16 secondes sur /pair-setup (M1) de façon strictement non-bloquante pour la boucle asyncio.
 - Maintien strict de l'unicité du descripteur de socket TCP Keep-Alive sur Pair-Verify (M1 à M4).
-- Rejet strict HTTP 400 (SevenhugsAuthError) si la socket TCP a été altérée ou fermée entre M1 et M3.
+- Rejet strict HTTP 400 (SmartRemoteAuthError) si la socket TCP a été altérée ou fermée entre M1 et M3.
 - Protection anti-thundering-herd : 10 appels concurrents n'exécutent qu'un seul échange physique M1/M3.
 - Reconnexion et ré-authentification transparentes lors des ruptures de socket (mise en veille matérielle).
 - Échec propagé en cas de défaillance persistante.
@@ -21,8 +21,8 @@ import pytest
 
 from custom_components.smart_remote_rebirth.client import (
     AsyncSmartRemoteClient,
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
+    SmartRemoteAuthError,
+    SmartRemoteConnectionError,
 )
 from tests.mock_remote import MockSmartRemoteServer
 
@@ -139,7 +139,7 @@ async def test_pair_verify_fails_if_socket_changed() -> None:
     )
 
     try:
-        with pytest.raises(SevenhugsAuthError):
+        with pytest.raises(SmartRemoteAuthError):
             await client.async_pair_verify()
         assert client.is_verified is False
     finally:
@@ -323,8 +323,8 @@ async def test_async_request_persistent_failure_raises() -> None:
             return await client.async_request("GET", "/api/invalid_path")
 
         # Vérifie que l'erreur est levée au terme des 2 tentatives
-        # (ici 404 lève SevenhugsConnectionError)
-        with pytest.raises((SevenhugsConnectionError, SevenhugsAuthError)):
+        # (ici 404 lève SmartRemoteConnectionError)
+        with pytest.raises((SmartRemoteConnectionError, SmartRemoteAuthError)):
             await client.async_request("GET", "/api/unsupported_route_causing_failure")
     finally:
         await client.close()
@@ -384,7 +384,7 @@ async def test_async_push_webhooks_flow() -> None:
 
 @pytest.mark.asyncio
 async def test_async_request_timeout_recovery() -> None:
-    """Valide la reconnexion automatique sur timeout API et la propagation en SevenhugsConnectionError si persistant."""
+    """Valide la reconnexion automatique sur timeout API et la propagation en SmartRemoteConnectionError si persistant."""
     server = MockSmartRemoteServer(pair_setup_delay=0.01)
     await server.start()
 
@@ -433,12 +433,12 @@ async def test_async_request_timeout_recovery() -> None:
         assert server.m1_verify_count == 2
         assert client.session_generation > initial_gen
 
-        # 2. Timeout persistant sur les deux tentatives -> doit lever SevenhugsConnectionError
+        # 2. Timeout persistant sur les deux tentatives -> doit lever SmartRemoteConnectionError
         timeout_injections_remaining = 10  # Échoue systématiquement
-        with pytest.raises(SevenhugsConnectionError) as exc_info:
+        with pytest.raises(SmartRemoteConnectionError) as exc_info:
             await client.async_request("GET", "/api/settings")
 
-        assert isinstance(exc_info.value, SevenhugsConnectionError)
+        assert isinstance(exc_info.value, SmartRemoteConnectionError)
         assert "Erreur réseau lors de GET /api/settings" in str(exc_info.value)
     finally:
         await client.close()
@@ -495,7 +495,7 @@ async def test_async_request_invalid_tag_triggers_auto_reconnect(test_keys: dict
 
 @pytest.mark.asyncio
 async def test_cleartext_json_fallback_is_strictly_rejected() -> None:
-    """Vérifie qu'une réponse JSON en clair non chiffrée est rejetée avec SevenhugsAuthError (P1-3)."""
+    """Vérifie qu'une réponse JSON en clair non chiffrée est rejetée avec SmartRemoteAuthError (P1-3)."""
     server = MockSmartRemoteServer()
     await server.start()
 
@@ -535,7 +535,7 @@ async def test_cleartext_json_fallback_is_strictly_rejected() -> None:
         orig_request = session.request
         session.request = lambda method, url, **kwargs: FakeCleartextResponse()  # type: ignore[assignment]
 
-        with pytest.raises(SevenhugsAuthError):
+        with pytest.raises(SmartRemoteAuthError):
             await client._raw_encrypted_request("GET", "/api/settings")
         assert client.is_verified is False
         session.request = orig_request  # type: ignore[assignment]
@@ -578,7 +578,7 @@ async def test_async_push_webhooks_rejects_malicious_setup_url() -> None:
                 return {"url": malicious_url}
 
             client.async_request = fake_request  # type: ignore[assignment]
-            with pytest.raises(SevenhugsAuthError):
+            with pytest.raises(SmartRemoteAuthError):
                 await client.async_push_webhooks(["Salon|POST|http://192.168.1.50:8123/api/webhook/test"])
     finally:
         await client.close()

@@ -22,7 +22,7 @@ Exhaustive empirical white-box challenge across Phase 4 source code:
    - Friendly name extraction with missing/empty/failing states
    - Collection type safety, deduplication, and AwaitableList dual semantics
    - Asynchronous lock serialization under concurrent stress
-   - Deep fault injection (SevenhugsAuthError, SevenhugsConnectionError, TimeoutError,
+   - Deep fault injection (SmartRemoteAuthError, SmartRemoteConnectionError, TimeoutError,
      CancelledError re-raise, arbitrary exceptions)
    - Coordinator wake-up notification on successful sync
 3. `config_flow.py` & Options Flow:
@@ -52,9 +52,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    SevenhugsAuthError,
-    SevenhugsConnectionError,
-    SevenhugsLuaInjector,
+    SmartRemoteAuthError,
+    SmartRemoteConnectionError,
+    SmartRemoteLuaInjector,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
@@ -66,11 +66,8 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_SERIAL_NUMBER,
     CONF_TIMEOUT,
     CONF_TRIGGER_RESYNC,
-    EVENT_SEVENHUGS_BUTTON_PRESSED,
+    EVENT_BUTTON_PRESSED,
     WEBHOOK_ID_PREFIX,
-)
-from custom_components.smart_remote_rebirth.lua_injector import (
-    _AwaitableList,
 )
 from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from custom_components.smart_remote_rebirth.webhook import (
@@ -305,7 +302,7 @@ class TestAdversarialWebhookCoverage(UnittestAssertions):
         def event_listener(event):
             fired_events.append(event)
 
-        self.hass.bus.async_listen(EVENT_SEVENHUGS_BUTTON_PRESSED, event_listener)
+        self.hass.bus.async_listen(EVENT_BUTTON_PRESSED, event_listener)
 
         req = MockWebhookRequest(
             json_data={
@@ -320,7 +317,7 @@ class TestAdversarialWebhookCoverage(UnittestAssertions):
 
         # Bus event verified
         self.assertEqual(len(fired_events), 1)
-        self.assertEqual(fired_events[0].event_type, EVENT_SEVENHUGS_BUTTON_PRESSED)
+        self.assertEqual(fired_events[0].event_type, EVENT_BUTTON_PRESSED)
         self.assertEqual(fired_events[0].data["entry_id"], self.entry_id)
         self.assertEqual(fired_events[0].data["domain"], "scene")
         self.assertEqual(fired_events[0].data["action"], "turn_on")
@@ -355,56 +352,9 @@ class TestAdversarialLuaInjectorCoverage(UnittestAssertions):
         self.mock_client.keys = {CONF_REMOTE_ID: "4242"}
         self.mock_client.async_push_webhooks = AsyncMock(return_value=True)
 
-        self.injector = SevenhugsLuaInjector(self.hass, self.entry, self.mock_client)
+        self.injector = SmartRemoteLuaInjector(self.hass, self.entry, self.mock_client)
         yield
 
-
-    async def test_dual_constructor_signatures(self) -> None:
-        """Verify injector constructor accepts both (hass, entry, client) and (hass, client, entry)."""
-        inj1 = SevenhugsLuaInjector(self.hass, self.entry, self.mock_client)
-        self.assertIs(inj1.entry, self.entry)
-        self.assertIs(inj1.client, self.mock_client)
-
-        # Inverted order
-        inj2 = SevenhugsLuaInjector(self.hass, self.mock_client, self.entry)
-        self.assertIs(inj2.entry, self.entry)
-        self.assertIs(inj2.client, self.mock_client)
-
-    async def test_remote_id_resolution_fallbacks(self) -> None:
-        """Verify remote_id resolution cascades through all 6 fallback levels."""
-        # 1. client.keys
-        c1 = MagicMock()
-        c1.keys = {CONF_REMOTE_ID: "id_from_keys"}
-        inj1 = SevenhugsLuaInjector(self.hass, self.entry, c1)
-        self.assertEqual(inj1.remote_id, "id_from_keys")
-
-        # 2. client._keys
-        c2 = MagicMock(spec=[])
-        c2._keys = {CONF_REMOTE_ID: "id_from_private_keys"}
-        inj2 = SevenhugsLuaInjector(self.hass, self.entry, c2)
-        self.assertEqual(inj2.remote_id, "id_from_private_keys")
-
-        # 3. client._remote_id attribute
-        c3 = MagicMock(spec=[])
-        c3._remote_id = "id_from_client_attr"
-        inj3 = SevenhugsLuaInjector(self.hass, self.entry, c3)
-        self.assertEqual(inj3.remote_id, "id_from_client_attr")
-
-        # 4. entry.data[CONF_REMOTE_ID]
-        c4 = MagicMock(spec=[])
-        e4 = MockConfigEntry(entry_id="e4", domain=DOMAIN, title="E4", data={CONF_REMOTE_ID: "id_from_entry_data"})
-        inj4 = SevenhugsLuaInjector(self.hass, e4, c4)
-        self.assertEqual(inj4.remote_id, "id_from_entry_data")
-
-        # 5. entry.data[CONF_SERIAL_NUMBER] fallback
-        e5 = MockConfigEntry(entry_id="e5", domain=DOMAIN, title="E5", data={CONF_SERIAL_NUMBER: "SN_FALLBACK"})
-        inj5 = SevenhugsLuaInjector(self.hass, e5, c4)
-        self.assertEqual(inj5.remote_id, "SN_FALLBACK")
-
-        # 6. completely empty -> ""
-        e6 = MockConfigEntry(entry_id="e6", domain=DOMAIN, title="E6", data={})
-        inj6 = SevenhugsLuaInjector(self.hass, e6, c4)
-        self.assertEqual(inj6.remote_id, "")
 
     async def test_convert_entity_to_trigger_malformed_inputs(self) -> None:
         """Verify convert_entity_to_trigger returns None on invalid or malformed entity strings."""
@@ -470,8 +420,8 @@ class TestAdversarialLuaInjectorCoverage(UnittestAssertions):
                 self.assertEqual(body["source_remote"], "4242")
 
 
-    async def test_async_build_triggers_from_entities_deduplication_and_awaitable(self) -> None:
-        """Verify deduplication, case normalization, and AwaitableList dual compatibility."""
+    async def test_async_build_triggers_from_entities_deduplication(self) -> None:
+        """Verify deduplication and case normalization."""
         entity_list = [
             "light.lamp",
             "LIGHT.LAMP",
@@ -481,15 +431,9 @@ class TestAdversarialLuaInjectorCoverage(UnittestAssertions):
             "invalid_no_domain",
         ]
 
-        # 1. Direct synchronous call
-        res_sync = self.injector.async_build_triggers_from_entities(entity_list)
-        self.assertIsInstance(res_sync, _AwaitableList)
-        self.assertEqual(len(res_sync), 2)
-        self.assertEqual({t["name"] for t in res_sync}, {"light.lamp", "switch.socket"})
-
-        # 2. Awaitable call
-        res_async = await self.injector.async_build_triggers_from_entities(entity_list)
-        self.assertEqual(len(res_async), 2)
+        triggers = self.injector.async_build_triggers_from_entities(entity_list)
+        self.assertEqual(len(triggers), 2)
+        self.assertEqual({t["name"] for t in triggers}, {"light.lamp", "switch.socket"})
 
     async def test_async_sync_entities_empty_list_returns_true(self) -> None:
         """Verify empty entities list returns True without executing remote HTTP calls."""
@@ -503,8 +447,8 @@ class TestAdversarialLuaInjectorCoverage(UnittestAssertions):
         test_entities = ["light.test_lamp"]
 
         faults = [
-            (SevenhugsAuthError("Session expired"), False),
-            (SevenhugsConnectionError("Host down"), False),
+            (SmartRemoteAuthError("Session expired"), False),
+            (SmartRemoteConnectionError("Host down"), False),
             (TimeoutError("Timeout"), False),
             (ConnectionResetError("RST"), False),
             (RuntimeError("Unexpected fault"), False),
