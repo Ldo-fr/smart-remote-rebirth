@@ -127,6 +127,16 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
 
 ---
 
+## 🗑️ Removing the Integration
+
+1. *(Optional)* Open **⚙️ Configure > 🏠 Carousel & Home Assistant Entities** and click `✕` on the Home Assistant screen chip to remove it from the remote. Otherwise it stays in the carousel, but its buttons stop working once the integration is removed.
+2. In **Settings > Devices & Services**, open the **Smart Remote Rebirth** card, click the **⋮** menu of the remote and select **Delete**. The webhook, the entities and the saved configuration backup are deleted with it.
+3. To uninstall the files as well: in **HACS**, open **Smart Remote Rebirth**, click **⋮ > Remove**, then restart Home Assistant. With a manual installation, delete the `custom_components/smart_remote_rebirth` folder and restart.
+
+The remote keeps its other screens; you can add it again later through the normal pairing procedure.
+
+---
+
 ## 🧪 Running the Tests
 
 The test suite runs the integration inside a real Home Assistant against a virtual Smart Remote that speaks the real protocol, so no hardware is needed (Python 3.14 required):

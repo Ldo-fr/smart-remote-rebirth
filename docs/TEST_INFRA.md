@@ -9,9 +9,11 @@ le vrai protocole. Aucun module de Home Assistant n'est simulé.
 python3.14 -m venv .venv
 .venv/bin/pip install -r requirements_test.txt
 .venv/bin/python -m pytest
+# Avec la couverture de code (échoue sous 95 %, seuil du niveau Silver de Home Assistant)
+.venv/bin/python -m pytest --cov
 ```
 
-La CI exécute la même commande, et Dependabot tient à jour la version du plugin (et donc celle de
+La CI exécute la suite avec la couverture, et Dependabot tient à jour la version du plugin (et donc celle de
 Home Assistant) chaque mois.
 
 ## 1. Tests de bout en bout
@@ -22,12 +24,13 @@ gestionnaire de flux, registres d'appareils et d'entités, pile HTTP, registre d
 | Fichier | Couverture |
 |---|---|
 | `test_config_flow.py` | Appairage manuel et Zeroconf, PIN (formats, erreurs), télécommande occupée ou injoignable, coupure pendant l'échange de clés, appareil déjà configuré, mise à jour d'adresse par Zeroconf, reconfiguration, réauthentification, libération des sessions HTTP |
+| `test_config_flow_errors.py` | Chaque erreur d'appairage traduite en message (occupée, délai dépassé, injoignable, erreur inattendue), anciens formats de réglages, éditeur d'écran quand la télécommande répond mal ou pas |
 | `test_init.py` | Appareil et entités créés, rechargement, nouvelle tentative de setup quand la télécommande est injoignable, `runtime_data`, nettoyage complet après un échec d'installation |
 | `test_coordinator_and_entities.py` | Télécommande endormie (trois sondages manqués avant la déconnexion, un seul message dans le journal), reconnexion, synchronisation des boutons relancée au réveil, boutons de diagnostic, réauthentification d'une télécommande réinitialisée |
 | `test_options_flow.py` | Menu, enregistrement des options avec rechargement, bornes de l'intervalle, suppression d'appareils (option ponctuelle) |
 | `test_webhook.py` | Boucle complète (options → boutons poussés sur la télécommande → appui → service), refus par défaut, entités exposées, domaines et actions autorisés, variantes de payload, erreurs 400 / 403 / 405, identifiant secret, réveil du coordinateur |
 | `test_webhook_migration.py` | Ancienne URL de webhook servie jusqu'au remplacement des boutons, avec les mêmes contrôles |
-| `test_services.py` | Services disponibles sans télécommande, carrousel, interface personnalisée, validation des paramètres, `entry_id` requis avec plusieurs télécommandes |
+| `test_services.py` | Services disponibles sans télécommande, carrousel, interface personnalisée, validation des paramètres, erreurs traduites, `entry_id` requis avec plusieurs télécommandes |
 | `test_diagnostics.py` | Diagnostics téléchargeables, sans aucun secret |
 | `test_dynamic_api_version.py` | Négociation de la version d'API avec les anciens firmwares |
 | `test_real_remote_behaviour.py` | Comportements relevés sur une vraie télécommande : `config_id` exigé pour modifier le carrousel, écrans renommés par leur appareil (`PUT /api/devices`), refus sans reconnexion, sauvegarde de la configuration conservée au rechargement et supprimée avec l'intégration |
@@ -39,9 +42,10 @@ services et la pile HTTP plutôt que d'appeler les fonctions de l'intégration d
 ## 2. Tests unitaires et cas limites
 
 - protocole et chiffrement : `test_crypto*.py`, `test_client.py`, `test_adversarial_deep_concurrency.py`,
-  `test_adversarial_timeouts.py` ;
+  `test_adversarial_timeouts.py`, `test_client_error_paths.py` (réponses invalides, refus et erreurs
+  réseau rejoués par une session HTTP scriptée) ;
 - logique de l'intégration : `test_coordinator.py`, `test_entities.py`, `test_lua_injector.py`,
-  `test_custom_ui_and_carousel.py`, `test_one_shot_options_and_services.py`, `test_lifecycle_m3.py` ;
+  `test_custom_ui_and_carousel.py`, `test_custom_ui_validation.py`, `test_one_shot_options_and_services.py`, `test_lifecycle_m3.py` ;
 - cas limites (fuzzing, concurrence) : les fichiers `test_adversarial_*`.
 
 Beaucoup de ces tests viennent de l'ancienne suite `unittest`. Ce sont des classes pytest qui

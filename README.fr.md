@@ -127,6 +127,16 @@ Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Re
 
 ---
 
+## 🗑️ Supprimer l'intégration
+
+1. *(Facultatif)* Ouvrez **⚙️ Configurer > 🏠 Carrousel & Entités Home Assistant** et cliquez sur `✕` sur la pastille de l'écran Home Assistant pour le retirer de la télécommande. Sinon il reste dans le carrousel, mais ses boutons ne répondent plus une fois l'intégration supprimée.
+2. Dans **Paramètres > Appareils et services**, ouvrez la carte **Smart Remote Rebirth**, cliquez sur le menu **⋮** de la télécommande puis sur **Supprimer**. Le webhook, les entités et la sauvegarde de configuration sont supprimés avec elle.
+3. Pour désinstaller aussi les fichiers : dans **HACS**, ouvrez **Smart Remote Rebirth**, cliquez sur **⋮ > Supprimer**, puis redémarrez Home Assistant. En installation manuelle, supprimez le dossier `custom_components/smart_remote_rebirth` et redémarrez.
+
+La télécommande conserve ses autres écrans ; vous pourrez la rajouter plus tard avec la procédure d'appairage habituelle.
+
+---
+
 ## 🧪 Lancer les tests
 
 La suite de tests fait tourner l'intégration dans un vrai Home Assistant, face à une télécommande virtuelle qui parle le vrai protocole : aucun matériel n'est nécessaire (Python 3.14 requis).
