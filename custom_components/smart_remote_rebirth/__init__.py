@@ -15,9 +15,10 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.start import async_at_started
 
 from .backup import async_remove_backup
 from .client import (
@@ -217,9 +218,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartRemoteConfigEntry) 
                 trigger_resync,
                 auto_sync,
             )
-            runtime_data.sync_task = hass.async_create_task(
-                injector.async_sync_entities(force=bool(trigger_resync))
-            )
+            force = bool(trigger_resync)
+
+            # Le nom des boutons vient de l'état des entités : au démarrage de Home Assistant, celles des
+            # autres intégrations ne sont pas encore chargées (nom remplacé par l'entity_id, empreinte
+            # différente d'un démarrage à l'autre). L'envoi attend donc la fin du démarrage.
+            @callback
+            def _async_start_sync(_hass: HomeAssistant) -> None:
+                runtime_data.sync_task = hass.async_create_task(injector.async_sync_entities(force=force))
+
+            entry.async_on_unload(async_at_started(hass, _async_start_sync))
 
     except Exception:
         await async_unload_entry(hass, entry)

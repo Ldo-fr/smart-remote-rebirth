@@ -9,7 +9,8 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 
 from custom_components.smart_remote_rebirth.const import (
     CONF_ENTITIES,
@@ -129,3 +130,39 @@ async def test_failed_push_forgets_the_last_sync(
 
     assert "done" in remote.lua_steps_called
     assert loaded_entry.data.get(CONF_LAST_SYNC_FINGERPRINT)
+
+
+async def test_startup_push_waits_for_home_assistant_to_start(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    """Relevé sur la vraie télécommande : au démarrage, les entités des autres intégrations ne sont pas encore
+    chargées ; un envoi immédiat prenait l'entity_id pour nom, et l'empreinte changeait à chaque démarrage."""
+    await _expose_light(hass, loaded_entry)
+    screen_id = _home_assistant_screen(remote)["id"]
+    remote.lua_steps_called.clear()
+
+    hass.set_state(CoreState.starting)
+    hass.states.async_remove("light.kitchen")
+    await _restart(hass, loaded_entry)
+    assert remote.lua_steps_called == []
+
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    await _wait_sync(loaded_entry)
+
+    assert remote.lua_steps_called == []
+    assert _home_assistant_screen(remote)["id"] == screen_id
+
+
+async def test_push_reason_is_logged(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer, caplog: Any
+) -> None:
+    await _expose_light(hass, loaded_entry)
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Plafonnier"})
+    caplog.clear()
+
+    await _restart(hass, loaded_entry)
+
+    assert "boutons, titre ou ordre modifiés" in caplog.text
