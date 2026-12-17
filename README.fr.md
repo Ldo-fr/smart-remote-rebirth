@@ -50,7 +50,7 @@ Intégration native **Home Assistant** (compatible HACS / Marketplace) et boîte
 | **Éditeur de grilles tactiles Custom UI (`6x12`)** | ✅ Opérationnel | Accès 1-clic par appareil dans **⚙️ Configurer** (et services `set_custom_ui_layout` / `restore_custom_ui_layout`) pour personnaliser la grille `6x12` (`volume_channel`, `navigation`, `numpad`, boutons `2x2`, appui long, pagination automatique). |
 | **Injecteur d'assistants Lua** | ✅ Opérationnel | Automatisation de la configuration des boutons webhooks via le serveur HTTP embarqué de la télécommande. |
 | **Boutons de maintenance & Diagnostics HA** | ✅ Opérationnel | Entités boutons (`force_sync`, `ping`, `backup_config`), restauration des écrans depuis la sauvegarde (`restore_screens`) et téléchargement de diagnostic anonymisé Home Assistant (`diagnostics.py`). |
-| **Injection d'interfaces riches natives (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 💡 Prévu plus tard | Piste exploratoire pour réutiliser les templates graphiques d'origine (variateurs de lumière, sliders, contrôles multimédia dédiés). |
+| **Écrans riches natifs (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 🔬 Exploré, en pause | Utiliser les écrans du firmware (variateur, couleurs, contrôles multimédia) pour des entités Home Assistant. Un essai avec `emulated_hue` de Home Assistant a créé de vrais écrans lumière, mais l'allumage des lumières couleur échoue à cause d'un bug d'`emulated_hue`. Voir [`docs/PROTOCOL_AND_API.md` § 5](docs/PROTOCOL_AND_API.md). |
 
 ---
 
@@ -261,7 +261,7 @@ Détails dans [`docs/TEST_INFRA.md`](docs/TEST_INFRA.md).
 Pour les développeurs et passionnés souhaitant comprendre l'architecture ou manipuler directement l'API de la télécommande hors Home Assistant :
 
 - [**`docs/PRD.md`**](docs/PRD.md) : **Product Requirements Document (Source Unique de Vérité)** — vision produit, périmètre, architecture en 4 piliers, contrats d'interfaces (`smart_remote_*`) et feuille de route (v0.5 $\rightarrow$ v1.0).
-- [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md) : Spécification complète et documentée du protocole (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, endpoints `/api/*` et assistants Lua `/rom/webapp/resources/setup.lua`).
+- [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md) : Spécification complète et documentée du protocole (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, endpoints `/api/*`, assistants Lua `/rom/webapp/resources/setup.lua`, étude des écrans natifs et essai d'`emulated_hue`).
 - [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md) : Suite de tests (pytest contre un vrai Home Assistant et une télécommande virtuelle).
 - [**`tools/pair_and_verify.py`**](tools/pair_and_verify.py) : Script autonome de jumelage initial en ligne de commande.
 - [**`tools/pair_verify.py`**](tools/pair_verify.py) : Test rapide de session chiffrée et extraction des dumps d'état.

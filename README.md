@@ -50,7 +50,7 @@ Native **Home Assistant** integration (compatible with HACS / Marketplace) and l
 | **6x12 Custom UI Touchscreen Grid Builder** | ✅ Operational | 1-click per-device graphical editor in **⚙️ Configure** (and `set_custom_ui_layout` / `restore_custom_ui_layout` services) to customize the `6x12` grid (`volume_channel`, `navigation`, `numpad`, `2x2` buttons, long-press, multi-page auto-pagination). |
 | **Lua Assistant Injector** | ✅ Operational | Automated webhook button provisioning pushed directly to the remote's embedded HTTP server. |
 | **Maintenance Buttons & HA Diagnostics** | ✅ Operational | Dedicated buttons (`force_sync`, `ping`, `backup_config`), screen restore from the backup (`restore_screens`) and anonymized Home Assistant diagnostics download (`diagnostics.py`). |
-| **Native Rich UI Injection (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 💡 Planned Later | Exploratory research track to leverage the firmware's built-in UI templates (dimmer sliders, color wheels, dedicated media controls). |
+| **Native Rich UI Screens (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 🔬 Explored, on hold | Using the firmware's own screens (dimmer, colours, media controls) for Home Assistant entities. A trial through Home Assistant's `emulated_hue` created real light screens, but turning colour lights on fails because of an `emulated_hue` bug. See [`docs/PROTOCOL_AND_API.md` § 5](docs/PROTOCOL_AND_API.md). |
 
 ---
 
@@ -261,7 +261,7 @@ See [`docs/TEST_INFRA.md`](docs/TEST_INFRA.md) for details.
 For developers and enthusiasts wishing to understand the architecture or interact directly with the remote's raw API outside Home Assistant:
 
 - [**`docs/PRD.md`**](docs/PRD.md): **Product Requirements Document (Single Source of Truth)** — product vision, scope, 4-pillar repository structure, interface contracts (`smart_remote_*`), and roadmap (v0.5 $\rightarrow$ v1.0).
-- [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md): Full documented protocol specification (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, `/api/*` endpoints, and `/rom/webapp/resources/setup.lua` assistants).
+- [**`docs/PROTOCOL_AND_API.md`**](docs/PROTOCOL_AND_API.md): Full documented protocol specification (SRP-6a 3072-bit, Ed25519, X25519, ChaCha20-Poly1305, `/api/*` endpoints, `/rom/webapp/resources/setup.lua` assistants, and the native screens study and `emulated_hue` trial).
 - [**`docs/TEST_INFRA.md`**](docs/TEST_INFRA.md): Test suite (pytest against a real Home Assistant and a virtual Smart Remote).
 - [**`tools/pair_and_verify.py`**](tools/pair_and_verify.py): Standalone CLI script for initial pairing and cryptographic handshake.
 - [**`tools/pair_verify.py`**](tools/pair_verify.py): Quick encrypted session check and state dumps extractor.
