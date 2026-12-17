@@ -175,6 +175,9 @@
     },
     "custom_ui_restore_failed": {
       "message": "Échec de la restauration Custom UI pour {device} : {error}"
+    },
+    "backup_invalid": {
+      "message": "La Smart Remote n'a renvoyé aucune configuration à sauvegarder"
     }
   }
 }

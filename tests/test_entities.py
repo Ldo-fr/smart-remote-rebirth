@@ -116,11 +116,7 @@ class MockSmartRemoteClientForEntities:
                 ],
             },
             "/api/hello": {"status": "ok"},
-            "/api/config": {
-                "general": {"language": "fr"},
-                "screens": ["Home", "MediaRemote", "Lighting"],
-                "version": 1,
-            },
+            "/api/config": {"config_id": "p58fpw6yikbpllnvv44gdvtxmw9d3vcx", "config_name": "Maison", "config_key": "ab" * 64},
         }
 
     async def async_request(self, method: str, path: str, **kwargs: Any) -> Any:

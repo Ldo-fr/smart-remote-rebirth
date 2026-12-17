@@ -3,7 +3,7 @@
 Fournit les boutons d'action diagnostique :
 - SevenhugsForceSyncButton : Forcer la synchronisation immédiate de la télémétrie.
 - SevenhugsPingButton : Émettre un ping /api/hello et rafraîchir la connexion.
-- SevenhugsBackupConfigButton : Télécharger un dump de configuration via /api/config.
+- SevenhugsBackupConfigButton : Sauvegarder la configuration (/api/config) dans le stockage de Home Assistant.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .backup import ConfigBackup, async_load_backup, async_save_backup, parse_config_info
 from .client import SmartRemoteAuthError, SmartRemoteConnectionError
 from .const import DOMAIN
 from .coordinator import SmartRemoteDataUpdateCoordinator
@@ -156,31 +157,29 @@ class SmartRemoteBackupConfigButton(SmartRemoteBaseEntity, ButtonEntity):
     ) -> None:
         """Initialise le bouton de sauvegarde de configuration."""
         super().__init__(coordinator, entry, "backup_config")
-        self._last_backup: dict[str, Any] | None = None
+        self._last_backup: ConfigBackup | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Affiche la dernière sauvegarde enregistrée, y compris après un redémarrage."""
+        await super().async_added_to_hass()
+        self._last_backup = await async_load_backup(self.hass, self.entry.entry_id)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose les métadonnées de la dernière sauvegarde effectuée."""
-        attrs: dict[str, Any] = {}
-        if self._last_backup is not None:
-            attrs["last_backup_sections"] = list(self._last_backup.keys())
-            attrs["last_backup_size"] = len(self._last_backup)
-        return attrs
+        """Identité de la configuration sauvegardée (jamais sa clé)."""
+        if self._last_backup is None:
+            return {}
+        return {
+            "config_id": self._last_backup["config_id"],
+            "config_name": self._last_backup["config_name"],
+            "saved_at": self._last_backup["saved_at"],
+        }
 
     async def async_press(self) -> None:
-        """Récupère la configuration complète de la télécommande via /api/config."""
+        """Récupère la configuration de la télécommande et l'enregistre dans Home Assistant."""
         _LOGGER.debug("Récupération de la configuration pour %s", self.entry.title)
         try:
-            config_data = await self.client.async_request("GET", "/api/config")
-            self._last_backup = config_data if isinstance(config_data, dict) else {}
-            # Home Assistant écrit l'état du bouton avant d'appeler async_press : sans nouvelle écriture,
-            # les attributs de la sauvegarde ne seraient visibles qu'à la prochaine mise à jour.
-            self.async_write_ha_state()
-            _LOGGER.info(
-                "Sauvegarde de configuration Smart Remote réussie pour %s (%d sections)",
-                self.entry.title,
-                len(self._last_backup),
-            )
+            backup = parse_config_info(await self.client.async_request("GET", "/api/config"))
         except SmartRemoteAuthError as err:
             _LOGGER.error("Session non authentifiée lors du backup sur %s : %s", self.entry.title, err)
             raise HomeAssistantError(
@@ -196,6 +195,21 @@ class SmartRemoteBackupConfigButton(SmartRemoteBaseEntity, ButtonEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="backup_failed", translation_placeholders={"error": str(err)}
             ) from err
+
+        if backup is None:
+            _LOGGER.warning("Réponse de /api/config sans identifiant ni clé de configuration pour %s", self.entry.title)
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="backup_invalid")
+
+        await async_save_backup(self.hass, self.entry.entry_id, backup)
+        self._last_backup = backup
+        # Home Assistant écrit l'état du bouton avant d'appeler async_press : sans nouvelle écriture,
+        # les attributs de la sauvegarde ne seraient visibles qu'à la prochaine mise à jour.
+        self.async_write_ha_state()
+        _LOGGER.info(
+            "Configuration « %s » de %s sauvegardée dans Home Assistant",
+            backup["config_name"] or backup["config_id"],
+            self.entry.title,
+        )
 
 
 # Alias rétro-compatibles

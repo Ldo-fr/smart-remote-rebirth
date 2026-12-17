@@ -30,6 +30,7 @@ gestionnaire de flux, registres d'appareils et d'entités, pile HTTP, registre d
 | `test_services.py` | Services disponibles sans télécommande, carrousel, interface personnalisée, validation des paramètres, `entry_id` requis avec plusieurs télécommandes |
 | `test_diagnostics.py` | Diagnostics téléchargeables, sans aucun secret |
 | `test_dynamic_api_version.py` | Négociation de la version d'API avec les anciens firmwares |
+| `test_real_remote_behaviour.py` | Comportements relevés sur une vraie télécommande : `config_id` exigé pour modifier le carrousel, refus sans reconnexion, sauvegarde de la configuration conservée au rechargement et supprimée avec l'intégration |
 | `test_translations.py` | Chaque erreur levée a son message, avec les bons placeholders, en anglais et en français ; mêmes clés dans toutes les langues |
 
 Les nouveaux tests s'écrivent de préférence dans ce style : passer par `hass.config_entries`, les

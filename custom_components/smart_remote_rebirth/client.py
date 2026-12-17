@@ -55,6 +55,19 @@ class SmartRemoteConnectionError(SmartRemoteError):
     """Exception levée en cas de défaillance réseau ou de rupture de communication."""
 
 
+class SmartRemoteRequestError(SmartRemoteError):
+    """Requête refusée par la télécommande, la session restant valide.
+
+    La réponse d'erreur est chiffrée avec la clé de la session : la télécommande la reconnaît donc
+    toujours. Se reconnecter ne changerait rien, contrairement à une session expirée.
+    """
+
+    def __init__(self, path: str, code: Any, message: str) -> None:
+        super().__init__(f"Requête {path} refusée par la télécommande : {message} (code {code})")
+        self.code = code
+        self.message = message
+
+
 # Alias rétro-compatibles
 SevenhugsError = SmartRemoteError
 SevenhugsAuthError = SmartRemoteAuthError
@@ -469,6 +482,9 @@ class AsyncSmartRemoteClient:
                         f"Version API négociée ({self._api_version}/{self._min_api_version}) suite à HTTP 403 sur {path}"
                     )
                 if resp.status == 400:
+                    rejection = self._decrypt_request_rejection(resp_bytes)
+                    if rejection is not None:
+                        raise SmartRemoteRequestError(path, rejection.get("code"), str(rejection.get("message", "")))
                     err_detail = self._try_decode_error_bytes(resp_bytes)
                     raise SevenhugsAuthError(
                         f"Session expirée ou rejetée par la télécommande (HTTP 400){err_detail}"
@@ -509,6 +525,18 @@ class AsyncSmartRemoteClient:
         except (aiohttp.ClientError, TimeoutError) as err:
             self._is_verified = False
             raise SevenhugsConnectionError(f"Erreur réseau lors de {method} {path}: {err}") from err
+
+    def _decrypt_request_rejection(self, resp_bytes: bytes) -> dict[str, Any] | None:
+        """Erreur applicative chiffrée avec la clé de session (``{"code": ..., "message": ...}``), sinon None."""
+        if not resp_bytes or not self._session_read_key:
+            return None
+        try:
+            payload = json.loads(decrypt_api_payload(self._session_read_key, resp_bytes).decode("utf-8"))
+        except (InvalidTag, ValueError, UnicodeDecodeError):
+            return None
+        if isinstance(payload, dict) and "code" in payload:
+            return payload
+        return None
 
     def _try_decode_error_bytes(self, resp_bytes: bytes) -> str:
         """Tente de déchiffrer ou décoder en clair le corps d'une réponse d'erreur HTTP."""
@@ -871,7 +899,7 @@ class AsyncSmartRemoteClient:
                         if not (isinstance(item, dict) and item.get("id") in deleted_set)
                     ]
                     if len(new_carousel) != len(old_carousel):
-                        await self.async_request("PATCH", "/api/settings", {"carousel_order": new_carousel})
+                        await self._async_patch_carousel_order(settings, new_carousel)
             except Exception as err:
                 _LOGGER.debug("Mise à jour optionnelle de carousel_order ignorée : %s", err)
 
@@ -898,8 +926,19 @@ class AsyncSmartRemoteClient:
             pin_ha_first=pin_ha_first,
         )
         if new_carousel != current_carousel:
-            await self.async_request("PATCH", "/api/settings", {"carousel_order": new_carousel})
+            await self._async_patch_carousel_order(settings, new_carousel)
         return new_carousel
+
+    async def _async_patch_carousel_order(self, settings: Any, carousel: list[dict]) -> None:
+        """Envoie le nouvel ordre du carrousel.
+
+        La télécommande refuse toute modification des réglages qui ne rappelle pas l'identifiant de
+        sa configuration courante (HTTP 400 « Configurations mismatch », code 2075406).
+        """
+        payload: dict[str, Any] = {"carousel_order": carousel}
+        if isinstance(settings, dict) and settings.get("config_id"):
+            payload = {"config_id": settings["config_id"], **payload}
+        await self.async_request("PATCH", "/api/settings", payload)
 
     async def async_get_custom_widgets(self) -> list[dict]:
         """Récupère le catalogue des modèles de widgets disponibles (GET /api/custom/widgets)."""

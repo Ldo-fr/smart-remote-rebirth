@@ -38,6 +38,10 @@ class MockSmartRemoteServer:
         self.remote_sk = ed25519.Ed25519PrivateKey.generate()
         self.remote_pk = self.remote_sk.public_key().public_bytes_raw()
         self.remote_id = "5726"
+        # Configuration active, comme le vrai firmware v0.76.4 la renvoie (GET /api/config)
+        self.config_id: str = "p58fpw6yikbpllnvv44gdvtxmw9d3vcx"
+        self.config_name: str = "Maison"
+        self.config_key: str = "ab" * 64
 
         self.server: asyncio.Server | None = None
         self.port: int = 0
@@ -438,8 +442,13 @@ class MockSmartRemoteServer:
 
         resp_obj: Any = {}
         if path == "/api/settings":
-            if isinstance(req_data, dict) and isinstance(req_data.get("carousel_order"), list):
-                self.carousel_order = list(req_data["carousel_order"])
+            if isinstance(req_data, dict):
+                # Le vrai firmware refuse toute modification qui ne rappelle pas la configuration active
+                if req_data.get("config_id") != self.config_id:
+                    rejection = json.dumps({"code": 2075406, "message": "Configurations mismatch"}).encode()
+                    return 400, {}, ChaCha20Poly1305(server_write_key).encrypt(API_NONCE, rejection, None)
+                if isinstance(req_data.get("carousel_order"), list):
+                    self.carousel_order = list(req_data["carousel_order"])
             sn = getattr(self, "serial_number", "a06fe048b48b260139")
             resp_obj = {
                 "battery": 95,
@@ -457,9 +466,10 @@ class MockSmartRemoteServer:
                     }
                 ],
                 "carousel_order": list(self.carousel_order),
+                "config_id": self.config_id,
             }
         elif path == "/api/config":
-            resp_obj = {"devices": [], "components": list(self.carousel_order), "rooms": [], "settings": {}}
+            resp_obj = {"config_id": self.config_id, "config_name": self.config_name, "config_key": self.config_key}
         elif path == "/api/manifests":
             resp_obj = [
                 {"id": "sevenhugs.control.webhooks", "name": "Webhooks"},

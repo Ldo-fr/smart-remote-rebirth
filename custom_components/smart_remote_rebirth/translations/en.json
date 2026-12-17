@@ -175,6 +175,9 @@
     },
     "custom_ui_restore_failed": {
       "message": "Could not restore the custom UI for {device}: {error}"
+    },
+    "backup_invalid": {
+      "message": "The Smart Remote returned no configuration to back up"
     }
   }
 }

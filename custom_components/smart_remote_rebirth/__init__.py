@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
+from .backup import async_remove_backup
 from .client import (
     AsyncSmartRemoteClient,
     SevenhugsAuthError,
@@ -290,3 +291,8 @@ async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
         return
 
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Supprime la sauvegarde de configuration avec l'intégration (elle contient la clé de la télécommande)."""
+    await async_remove_backup(hass, entry.entry_id)
