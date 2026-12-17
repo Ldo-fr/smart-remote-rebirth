@@ -11,7 +11,8 @@ from homeassistant.helpers import entity_registry as er
 import pytest
 
 from custom_components.smart_remote_rebirth.client import SmartRemoteRequestError
-from custom_components.smart_remote_rebirth.const import DOMAIN, SERVICE_SET_CAROUSEL_ORDER
+from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, DOMAIN, SERVICE_SET_CAROUSEL_ORDER
+from tests.conftest import async_set_options
 from tests.mock_remote import MockSmartRemoteServer
 
 
@@ -109,3 +110,47 @@ async def test_backup_is_deleted_with_the_integration(
     assert await hass.config_entries.async_remove(loaded_entry.entry_id)
     await hass.async_block_till_done()
     assert _storage_key(loaded_entry) not in hass_storage
+
+
+def _screen(remote: MockSmartRemoteServer, prefix: str) -> dict[str, Any]:
+    return next(item for item in remote.carousel_order if str(item["id"]).startswith(prefix))
+
+
+async def test_webhook_screen_is_renamed_through_its_device(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    """La télécommande ignore les noms du carrousel : l'écran webhook est renommé par PUT /api/devices."""
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
+    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+
+    screen = _screen(remote, "sevenhugs.control.webhooks:")
+    assert screen["name"] == "Home Assistant"
+    rename = remote.renamed_devices[-1]
+    assert f"{rename['package_id']}:{rename['device_id']}" == screen["id"]
+    # Comme l'application officielle : le DeviceInfo complet, seul le nom change
+    assert rename["ui_package_id"] == "sevenhugs.ui.webhooks"
+
+
+async def test_carousel_service_renames_a_screen(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    await hass.async_block_till_done()
+    tv = _screen(remote, "sevenhugs.control.infrared:osm_T3825")
+
+    await hass.services.async_call(
+        DOMAIN, SERVICE_SET_CAROUSEL_ORDER, {"items": [{"id": tv["id"], "name": "Télé du salon"}]}, blocking=True
+    )
+
+    assert _screen(remote, "sevenhugs.control.infrared:osm_T3825")["name"] == "Télé du salon"
+
+
+async def test_unchanged_names_send_no_rename(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
+) -> None:
+    await hass.async_block_till_done()
+    renames = len(remote.renamed_devices)
+    names = [item["name"] for item in remote.carousel_order]
+
+    await hass.services.async_call(DOMAIN, SERVICE_SET_CAROUSEL_ORDER, {"items": names}, blocking=True)
+
+    assert len(remote.renamed_devices) == renames
