@@ -16,7 +16,7 @@ rules:
   docs-actions: done
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-removal-instructions: todo
+  docs-removal-instructions: done
   entity-event-setup:
     status: exempt
     comment: Entities only listen to the coordinator; they do not subscribe to events.
@@ -42,8 +42,8 @@ rules:
   parallel-updates: done
   reauthentication-flow: done
   test-coverage:
-    status: todo
-    comment: 89 % line coverage; the rule asks for more than 95 %.
+    status: done
+    comment: More than 95 % line coverage, enforced in CI (pytest --cov, fail_under in pyproject.toml).
 
   # Gold
   devices: done

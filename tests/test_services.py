@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import pytest
 import voluptuous as vol
 
@@ -104,3 +104,101 @@ async def test_entry_id_is_required_with_several_remotes(
     assert [item["id"] for item in remote.carousel_order][:2] == [PANASONIC, BOSE]
 
     assert await hass.config_entries.async_unload(second_entry.entry_id)
+
+
+def _fail(*args, **kwargs):
+    async def _raise(*a, **k):
+        raise ConnectionError("asleep")
+
+    return _raise
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"items": ["Bose SOLO5"], "pin_ha_first": "yes"}, True),
+        ({"items": ["Bose SOLO5"], "pin_ha_first": "off"}, False),
+    ],
+)
+async def test_text_booleans_are_accepted(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, monkeypatch: pytest.MonkeyPatch, data: dict, expected: bool
+) -> None:
+    seen: dict = {}
+
+    async def update(items, *, webhook_screen_name=None, pin_ha_first=False):
+        seen["pin"] = pin_ha_first
+
+    monkeypatch.setattr(loaded_entry.runtime_data.client, "async_update_carousel_order", update)
+    await hass.services.async_call(DOMAIN, SERVICE_SET_CAROUSEL_ORDER, data, blocking=True)
+    assert seen["pin"] is expected
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"items": ["Bose SOLO5"], "pin_ha_first": "maybe"},
+        {"items": "Bose SOLO5"},
+        {"items": [{"name": "no id"}]},
+    ],
+)
+async def test_invalid_carousel_arguments_are_rejected(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, data: dict
+) -> None:
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(DOMAIN, SERVICE_SET_CAROUSEL_ORDER, data, blocking=True)
+
+
+async def test_carousel_failure_is_translated(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loaded_entry.runtime_data.client, "async_update_carousel_order", _fail())
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(DOMAIN, SERVICE_SET_CAROUSEL_ORDER, {"items": ["Bose SOLO5"]}, blocking=True)
+    assert err.value.translation_key == "carousel_update_failed"
+
+
+async def test_custom_ui_resolves_the_screen_from_the_remote_without_cache(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = loaded_entry.runtime_data.client
+    monkeypatch.setattr(loaded_entry.runtime_data.coordinator, "data", {})
+    monkeypatch.setattr(client, "async_get_custom_ui", _fail())
+    monkeypatch.setattr(client, "async_get_device_commands", _fail())
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_SET_CUSTOM_UI_LAYOUT,
+        {"device": "Bose SOLO5", "widgets": [{"type": "button", "key": "mute"}]},
+        blocking=True,
+    )
+
+    assert BOSE in remote.custom_ui_store
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "key"),
+    [
+        (SERVICE_SET_CUSTOM_UI_LAYOUT, {"device": BOSE, "widgets": [{"type": "slider"}]}, "custom_ui_failed"),
+        (SERVICE_RESTORE_CUSTOM_UI_LAYOUT, {"device": BOSE}, "custom_ui_restore_failed"),
+    ],
+)
+async def test_custom_ui_failures_are_translated(
+    hass: HomeAssistant,
+    loaded_entry: ConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    service: str,
+    data: dict,
+    key: str,
+) -> None:
+    monkeypatch.setattr(loaded_entry.runtime_data.client, "async_restore_custom_ui", _fail())
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(DOMAIN, service, data, blocking=True)
+    assert err.value.translation_key == key
+
+
+@pytest.mark.parametrize("data", [{"device": BOSE, "widgets": ["x"]}, {"device": BOSE, "raw_layout": "x"}])
+async def test_invalid_layout_arguments_are_rejected(
+    hass: HomeAssistant, loaded_entry: ConfigEntry, data: dict
+) -> None:
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(DOMAIN, SERVICE_SET_CUSTOM_UI_LAYOUT, data, blocking=True)
