@@ -143,6 +143,7 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
 - Home Assistant polls the remote over your local network every **60 seconds** by default. Change it under **⚙️ Configure > Advanced settings > Polling interval** (15 to 300 seconds).
 - The remote turns its Wi-Fi off while it sleeps. A missed poll is normal: the remote is only marked **disconnected** after **3 missed polls in a row**, and it is marked connected again on the next successful poll.
 - Picking up the remote or pressing one of its Home Assistant buttons wakes it. The integration polls it right away, and pushes the buttons again if an earlier push failed while it was asleep.
+- When Home Assistant starts, the buttons are pushed to the remote only if they changed since the last successful push (exposed entities, screen title, carousel order) or if the Home Assistant screen is missing from the remote. To push them anyway, tick **Trigger immediate resync to remote** under **⚙️ Configure**.
 - Button presses do not wait for polling: the remote calls Home Assistant directly through the webhook.
 
 ---

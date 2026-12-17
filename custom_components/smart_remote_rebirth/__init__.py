@@ -217,7 +217,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartRemoteConfigEntry) 
                 trigger_resync,
                 auto_sync,
             )
-            runtime_data.sync_task = hass.async_create_task(injector.async_sync_entities())
+            runtime_data.sync_task = hass.async_create_task(
+                injector.async_sync_entities(force=bool(trigger_resync))
+            )
 
     except Exception:
         await async_unload_entry(hass, entry)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Generator, Iterable, Mapping
+import hashlib
 import inspect
 import json
 import logging
@@ -29,6 +30,7 @@ from .client import (
 from .const import (
     CONF_CAROUSEL_ORDER,
     CONF_ENTITIES,
+    CONF_LAST_SYNC_FINGERPRINT,
     CONF_PIN_HA_FIRST,
     CONF_REMOTE_ID,
     CONF_SERIAL_NUMBER,
@@ -37,7 +39,7 @@ from .const import (
     DEFAULT_PIN_HA_FIRST,
     DEFAULT_WEBHOOK_SCREEN_NAME,
 )
-from .entry_updates import async_clear_one_shot_options
+from .entry_updates import async_clear_one_shot_options, async_update_entry_without_reload
 from .runtime import get_runtime_data
 from .webhook import async_finalize_webhook_migration, async_generate_webhook_url
 
@@ -288,6 +290,8 @@ class SmartRemoteLuaInjector:
     async def async_sync_entities(
         self,
         entity_ids: list[str] | None = None,
+        *,
+        force: bool = True,
     ) -> bool:
         """Synchronise la liste des entités exposées vers la télécommande Sevenhugs.
 
@@ -295,6 +299,10 @@ class SmartRemoteLuaInjector:
         gère gracieusement les listes vides (0 boutons), sérialise les requêtes
         concurrentes via un verrou asynchrone, absorbe les erreurs de veille
         sans lever d'exception et notifie le coordinateur lors d'un succès.
+
+        Avec ``force`` faux, les boutons ne sont pas renvoyés s'ils sont identiques à ceux de la dernière
+        synchronisation réussie et que l'écran Home Assistant est toujours sur la télécommande : chaque
+        envoi supprime cet écran et le recrée sous un nouvel identifiant.
 
         Retourne :
             bool : True si la synchronisation a réussi ou si 0 déclencheur requis,
@@ -339,6 +347,19 @@ class SmartRemoteLuaInjector:
                 self._finalize_webhook_migration()
                 return True
 
+            fingerprint = self._sync_fingerprint(triggers)
+            if not force and existing_wh_ids and self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT) == fingerprint:
+                _LOGGER.info(
+                    "Boutons inchangés depuis la dernière synchronisation de %s : rien à renvoyer",
+                    self._entry_title,
+                )
+                self._pending_resync = False
+                return True
+
+            # Un envoi interrompu peut laisser la télécommande sans écran Home Assistant : l'empreinte
+            # n'est rétablie qu'une fois l'envoi réussi
+            self._store_sync_fingerprint(None)
+
             # 4. Envoi effectif vers l'assistant Lua avec tolérance de veille et d'erreurs
             _LOGGER.info(
                 "Envoi de %d déclencheurs vers l'assistant Lua Sevenhugs (%s)",
@@ -356,6 +377,7 @@ class SmartRemoteLuaInjector:
                 success = await self.client.async_push_webhooks(triggers)
                 if success:
                     await self._async_post_sync_update_carousel()
+                    self._store_sync_fingerprint(fingerprint)
                     _LOGGER.info(
                         "Synchronisation Lua réussie de %d déclencheurs vers Sevenhugs (%s)",
                         len(triggers),
@@ -404,6 +426,32 @@ class SmartRemoteLuaInjector:
                 )
                 self._pending_resync = True
                 return False
+
+    def _sync_fingerprint(self, triggers: list[dict[str, Any]]) -> str:
+        """Empreinte de ce qu'un envoi écrirait sur la télécommande : boutons, puis titre et place de l'écran."""
+        options = self.entry.options
+        payload = {
+            "triggers": triggers,
+            "webhook_screen_name": options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME),
+            "pin_ha_first": options.get(CONF_PIN_HA_FIRST, DEFAULT_PIN_HA_FIRST),
+            "carousel_order": options.get(CONF_CAROUSEL_ORDER),
+        }
+        encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    def _store_sync_fingerprint(self, fingerprint: str | None) -> None:
+        """Enregistre (ou efface) l'empreinte du dernier envoi réussi, sans recharger l'intégration."""
+        if self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT) == fingerprint:
+            return
+        data = dict(self.entry.data)
+        if fingerprint is None:
+            data.pop(CONF_LAST_SYNC_FINGERPRINT, None)
+        else:
+            data[CONF_LAST_SYNC_FINGERPRINT] = fingerprint
+        try:
+            async_update_entry_without_reload(self.hass, self.entry, data=data)
+        except Exception as err:
+            _LOGGER.debug("Enregistrement de l'empreinte de synchronisation ignoré : %s", err)
 
     async def _async_post_sync_update_carousel(self) -> None:
         """Renomme et ordonne l'écran Webhooks Home Assistant dans le carrousel après synchronisation."""

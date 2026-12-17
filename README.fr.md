@@ -143,6 +143,7 @@ Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Re
 - Home Assistant interroge la télécommande sur votre réseau local toutes les **60 secondes** par défaut. Réglez cet intervalle dans **⚙️ Configurer > Paramètres avancés > Intervalle de rafraîchissement** (de 15 à 300 secondes).
 - La télécommande coupe son Wi-Fi quand elle se met en veille. Un sondage manqué est donc normal : elle n'est déclarée **déconnectée** qu'après **3 sondages manqués d'affilée**, et redevient connectée au sondage réussi suivant.
 - Prendre la télécommande en main ou appuyer sur l'un de ses boutons Home Assistant la réveille. L'intégration l'interroge aussitôt, et renvoie les boutons si un envoi précédent a échoué pendant sa veille.
+- Au démarrage de Home Assistant, les boutons ne sont renvoyés à la télécommande que s'ils ont changé depuis le dernier envoi réussi (entités exposées, titre de l'écran, ordre du carrousel) ou si l'écran Home Assistant n'est plus sur la télécommande. Pour les renvoyer quand même, cochez **Déclencher la resynchronisation immédiate vers la télécommande** dans **⚙️ Configurer**.
 - Les appuis sur les boutons n'attendent pas le sondage : la télécommande appelle directement Home Assistant par le webhook.
 
 ---
