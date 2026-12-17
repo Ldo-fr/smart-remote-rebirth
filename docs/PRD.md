@@ -11,7 +11,7 @@
 | **Version actuelle** | `0.7.0` (Jalons v0.5 & v0.6 complétés) |
 | **Matériel cible** | Sevenhugs Smart Remote (Modèle `SR1A`, FCC ID `2AEVC-SR1A`) |
 | **Firmware de référence** | `0.76.4-19.6.3-ae` (`API Version 31`, `Min Version 24`) |
-| **Plateforme cible** | Home Assistant Core `2024.1+` / `2026.11+` (HACS & Marketplace) |
+| **Plateforme cible** | Home Assistant Core `2025.2+` (HACS, ou Marketplace à partir de 2026.11) |
 | **Licence** | MIT |
 
 > [!IMPORTANT]
