@@ -17,7 +17,6 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_ENTITIES,
     CONF_LEGACY_WEBHOOK_PENDING,
     CONF_WEBHOOK_ID,
-    DOMAIN,
 )
 from custom_components.smart_remote_rebirth.webhook import async_get_legacy_webhook_id, async_get_webhook_id
 from tests.mock_remote import MockSmartRemoteServer
@@ -98,13 +97,13 @@ async def test_legacy_url_keeps_working_while_the_remote_sleeps(
 
     # Réveil : la synchronisation réussit, l'ancienne URL est retirée sans recharger l'intégration
     remote.lua_setup_unavailable = False
-    runtime_data = hass.data[DOMAIN][loaded_entry.entry_id]
+    runtime_data = loaded_entry.runtime_data
     assert await runtime_data.injector.async_sync_entities() is True
     await hass.async_block_till_done()
 
     assert CONF_LEGACY_WEBHOOK_PENDING not in loaded_entry.data
     assert loaded_entry.state is ConfigEntryState.LOADED
-    assert hass.data[DOMAIN][loaded_entry.entry_id] is runtime_data  # pas de rechargement
+    assert loaded_entry.runtime_data is runtime_data  # pas de rechargement
     await _call(client, legacy_id)
     await hass.async_block_till_done()
     assert len(calls) == 1

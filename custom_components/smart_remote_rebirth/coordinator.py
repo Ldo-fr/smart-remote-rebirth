@@ -161,11 +161,14 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     f"Impossible de joindre la télécommande Smart Remote (démarrage initial): {err}"
                 ) from err
 
-            _LOGGER.warning(
-                "La télécommande Smart Remote ne répond plus après %d tentatives consécutives: %s",
-                self._consecutive_failures,
-                err,
-            )
+            # Un seul message au passage en indisponible (les sondages suivants restent silencieux) ;
+            # le coordinateur de Home Assistant journalise lui-même le retour de la télécommande
+            if self._consecutive_failures == SLEEP_CONSECUTIVE_FAILURES_THRESHOLD:
+                _LOGGER.warning(
+                    "La télécommande Smart Remote ne répond plus après %d tentatives consécutives: %s",
+                    self._consecutive_failures,
+                    err,
+                )
             raise UpdateFailed(
                 f"Smart Remote inaccessible après {self._consecutive_failures} échecs consécutifs: {err}"
             ) from err

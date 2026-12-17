@@ -26,7 +26,7 @@ et la traduction d'exceptions pour custom_components/smart_remote_rebirth/button
 4. Concurrence Mixte (Chaos multi-boutons):
    - 90 requêtes concurrentes entrelacées (Sync + Ping + Backup) sous latence variable.
 5. Cycle de Vie, Extraction de Coordinateur et Duck-Typing:
-   - Double stockage entry.runtime_data et hass.data[DOMAIN][entry.entry_id].
+   - Données d'exécution rangées dans entry.runtime_data.
    - Résilience absolue aux coordinateurs manquants ou corrompus.
    - Analyse empirique du duck-typing vs isinstance.
 6. Conformité Home Assistant & ADR:
@@ -151,7 +151,7 @@ class TestAdversarialButtonStress(UnittestAssertions):
                 with self.assertRaises(HomeAssistantError) as ctx:
                     await button.async_press()
 
-                self.assertIn("Impossible de joindre la télécommande Smart Remote lors du ping", str(ctx.exception))
+                self.assertEqual(ctx.exception.translation_key, "ping_unreachable")
                 self.assertIs(ctx.exception.__cause__, timeout_exc)
                 # Le rafraîchissement ne doit PAS être appelé si le ping /api/hello échoue
                 self.mock_coordinator.async_request_refresh.assert_not_called()
@@ -176,7 +176,7 @@ class TestAdversarialButtonStress(UnittestAssertions):
                 with self.assertRaises(HomeAssistantError) as ctx:
                     await button.async_press()
 
-                self.assertIn("Impossible de joindre la télécommande Smart Remote lors du ping", str(ctx.exception))
+                self.assertEqual(ctx.exception.translation_key, "ping_unreachable")
                 self.assertIs(ctx.exception.__cause__, err)
                 self.mock_coordinator.async_request_refresh.assert_not_called()
 
@@ -191,7 +191,7 @@ class TestAdversarialButtonStress(UnittestAssertions):
         with self.assertRaises(HomeAssistantError) as ctx:
             await button.async_press()
 
-        self.assertIn("Échec d'authentification lors du ping Smart Remote", str(ctx.exception))
+        self.assertEqual(ctx.exception.translation_key, "ping_auth_failed")
         self.assertIs(ctx.exception.__cause__, auth_error)
         self.mock_coordinator.async_request_refresh.assert_not_called()
 
@@ -207,7 +207,7 @@ class TestAdversarialButtonStress(UnittestAssertions):
             await button.async_press()
 
         # Attrapé par la clause générique except Exception
-        self.assertIn("Erreur inattendue lors du ping Smart Remote", str(ctx.exception))
+        self.assertEqual(ctx.exception.translation_key, "ping_failed")
         self.assertIs(ctx.exception.__cause__, refresh_err)
 
     async def test_ping_thundering_herd_concurrency(self) -> None:
@@ -244,7 +244,7 @@ class TestAdversarialButtonStress(UnittestAssertions):
         self.mock_client.async_request.side_effect = SevenhugsAuthError("Forbidden 403")
         with self.assertRaises(HomeAssistantError) as ctx:
             await button.async_press()
-        self.assertIn("Échec d'authentification lors de la sauvegarde Smart Remote", str(ctx.exception))
+        self.assertEqual(ctx.exception.translation_key, "backup_auth_failed")
 
         # Comm Errors
         for comm_err in [
@@ -257,13 +257,13 @@ class TestAdversarialButtonStress(UnittestAssertions):
                 self.mock_client.async_request.side_effect = comm_err
                 with self.assertRaises(HomeAssistantError) as ctx:
                     await button.async_press()
-                self.assertIn("Impossible de joindre la télécommande Smart Remote pour sauvegarder la configuration", str(ctx.exception))
+                self.assertEqual(ctx.exception.translation_key, "backup_unreachable")
 
         # Erreur inattendue
         self.mock_client.async_request.side_effect = KeyError("Corrupted internal crypto state")
         with self.assertRaises(HomeAssistantError) as ctx:
             await button.async_press()
-        self.assertIn("Erreur inattendue lors de la sauvegarde Smart Remote", str(ctx.exception))
+        self.assertEqual(ctx.exception.translation_key, "backup_failed")
 
 
 

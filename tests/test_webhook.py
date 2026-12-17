@@ -14,7 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant_custom_component.common import async_capture_events, async_mock_service
 
-from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, DOMAIN, EVENT_BUTTON_PRESSED
+from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, EVENT_BUTTON_PRESSED
 from custom_components.smart_remote_rebirth.webhook import async_get_legacy_webhook_id, async_get_webhook_id
 from tests.conftest import async_set_options
 from tests.mock_remote import MockSmartRemoteServer
@@ -302,7 +302,7 @@ async def test_button_press_wakes_the_coordinator(
 ) -> None:
     """Un appui prouve que la télécommande est réveillée : on en profite pour rafraîchir son état."""
     await _expose(hass, loaded_entry, "light.kitchen")
-    coordinator = hass.data[DOMAIN][loaded_entry.entry_id].coordinator
+    coordinator = loaded_entry.runtime_data.coordinator
     client = await hass_client_no_auth()
 
     with patch.object(coordinator, "async_handle_wake_up", wraps=coordinator.async_handle_wake_up) as wake_up:

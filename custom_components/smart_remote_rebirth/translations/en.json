@@ -132,5 +132,49 @@
         "name": "Backup configuration"
       }
     }
+  },
+  "exceptions": {
+    "force_sync_failed": {
+      "message": "Smart Remote forced sync failed: {error}"
+    },
+    "buttons_push_failed": {
+      "message": "Could not send the buttons to the Smart Remote: it may be asleep, wake it up and try again"
+    },
+    "ping_auth_failed": {
+      "message": "Authentication failed while pinging the Smart Remote: {error}"
+    },
+    "ping_unreachable": {
+      "message": "Could not reach the Smart Remote while pinging it: {error}"
+    },
+    "ping_failed": {
+      "message": "Unexpected error while pinging the Smart Remote: {error}"
+    },
+    "backup_auth_failed": {
+      "message": "Authentication failed while backing up the Smart Remote: {error}"
+    },
+    "backup_unreachable": {
+      "message": "Could not reach the Smart Remote to back up its configuration: {error}"
+    },
+    "backup_failed": {
+      "message": "Unexpected error while backing up the Smart Remote: {error}"
+    },
+    "no_remote_loaded": {
+      "message": "No Smart Remote is configured or loaded"
+    },
+    "remote_not_loaded": {
+      "message": "No loaded Smart Remote matches entry_id {entry_id}"
+    },
+    "several_remotes": {
+      "message": "Several Smart Remotes are configured: set \"entry_id\" to one of {entry_ids}"
+    },
+    "carousel_update_failed": {
+      "message": "Could not update the Smart Remote carousel: {error}"
+    },
+    "custom_ui_failed": {
+      "message": "Could not set up the 6x12 custom UI for {device}: {error}"
+    },
+    "custom_ui_restore_failed": {
+      "message": "Could not restore the custom UI for {device}: {error}"
+    }
   }
 }

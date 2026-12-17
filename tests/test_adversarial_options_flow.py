@@ -285,7 +285,7 @@ class TestSevenhugsOptionsFlowConcurrencyAndRapidSubmissions(UnittestAssertions)
             await update_listener(self.hass, self.entry)
 
             # Vérification de l'intégrité de runtime_data après rechargement
-            runtime_data = self.hass.data[DOMAIN][self.entry.entry_id]
+            runtime_data = self.entry.runtime_data
             self.assertIsNotNone(runtime_data.client)
             self.assertIsNotNone(runtime_data.coordinator)
             self.assertIsNotNone(runtime_data.injector)
@@ -374,7 +374,7 @@ class TestSevenhugsOptionsFlowLifecycleIntegration(UnittestAssertions):
         })
         self.hass.config_entries.async_update_entry(self.entry, options=res["data"])
 
-        runtime_data = self.hass.data[DOMAIN][self.entry.entry_id]
+        runtime_data = self.entry.runtime_data
         injector = runtime_data.injector
 
         # Déclenche la construction des déclencheurs

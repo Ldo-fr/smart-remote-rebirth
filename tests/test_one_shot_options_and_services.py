@@ -21,7 +21,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from cryptography.hazmat.primitives.asymmetric import ed25519
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError
@@ -113,7 +113,7 @@ class TestOneShotOptions(UnittestAssertions):
     async def _setup(self, entry: ConfigEntry) -> None:
         entry.add_to_hass(self.hass)
         self.assertTrue(await setup_via_ha(self.hass, entry))
-        sync_task = self.hass.data[DOMAIN][entry.entry_id].sync_task
+        sync_task = entry.runtime_data.sync_task
         if sync_task is not None:
             await sync_task
         await asyncio.sleep(0)
@@ -176,15 +176,13 @@ class TestOneShotOptions(UnittestAssertions):
         """Si l'utilisateur a changé les options depuis le setup, rien n'est effacé."""
         entry = _make_entry(self.server, "concurrent", {CONF_DELETE_DEVICES: ["a"]})
         entry.add_to_hass(self.hass)
-        self.hass.data[DOMAIN] = {
-            entry.entry_id: SmartRemoteData(
-                client=MagicMock(),
-                session=MagicMock(),
-                coordinator=MagicMock(),
-                injector=MagicMock(),
-                options_at_setup={CONF_DELETE_DEVICES: ["a"]},
-            )
-        }
+        entry.runtime_data = SmartRemoteData(
+            client=MagicMock(),
+            session=MagicMock(),
+            coordinator=MagicMock(),
+            injector=MagicMock(),
+            options_at_setup={CONF_DELETE_DEVICES: ["a"]},
+        )
         self.hass.config_entries.async_update_entry(entry, options={CONF_DELETE_DEVICES: ["a", "b"]})  # nouvelle demande de l'utilisateur
 
         self.assertFalse(async_clear_one_shot_options(self.hass, entry, {CONF_DELETE_DEVICES: object()}))
@@ -258,7 +256,11 @@ class TestServiceRegistrationAndTargeting(UnittestAssertions):
     def _add_remote(self, entry_id: str) -> MagicMock:
         client = MagicMock(spec=AsyncSmartRemoteClient)
         client.async_update_carousel_order = AsyncMock()
-        self.hass.data.setdefault(DOMAIN, {})[entry_id] = SmartRemoteData(
+        # Télécommande chargée : les services ciblent les entrées à l'état LOADED
+        entry = MockConfigEntry(domain=DOMAIN, entry_id=entry_id, title=entry_id)
+        entry.add_to_hass(self.hass)
+        entry.mock_state(self.hass, ConfigEntryState.LOADED)
+        entry.runtime_data = SmartRemoteData(
             client=client, session=MagicMock(), coordinator=AsyncMock(), injector=MagicMock()
         )
         return client
@@ -297,7 +299,7 @@ class TestServiceRegistrationAndTargeting(UnittestAssertions):
 
         with self.assertRaises(HomeAssistantError) as ctx:
             await self._call(SERVICE_SET_CAROUSEL_ORDER, {"items": ["a"]})
-        self.assertIn("entry_id", str(ctx.exception))
+        self.assertEqual(ctx.exception.translation_key, "several_remotes")
         client_a.async_update_carousel_order.assert_not_awaited()
         client_b.async_update_carousel_order.assert_not_awaited()
 
