@@ -118,7 +118,6 @@ class TestAdversarialButtonStress(UnittestAssertions):
         button = SevenhugsPingButton(self.mock_coordinator, self.entry)
 
         self.assertEqual(button.entity_category, EntityCategory.DIAGNOSTIC)
-        self.assertEqual(button.icon, "mdi:network-outline")
         self.assertTrue(button.has_entity_name)
         self.assertEqual(button.unique_id, "SR1A_CHALLENGER_007_ping")
         self.assertEqual(button.translation_key, "ping")

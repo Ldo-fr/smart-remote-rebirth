@@ -51,3 +51,11 @@ def test_translations_have_the_same_keys_as_strings(language: str) -> None:
         return keys
 
     assert flatten(_load(language)) == flatten(_load("strings.json"))
+
+
+def test_every_button_has_an_icon_and_no_icon_is_set_in_code() -> None:
+    icons = _load("icons.json")["entity"]
+    assert set(icons["button"]) == set(_load("strings.json")["entity"]["button"])
+    assert all(value["default"].startswith("mdi:") for value in icons["button"].values())
+    for module in COMPONENT.glob("*.py"):
+        assert "_attr_icon" not in module.read_text(encoding="utf-8"), module.name

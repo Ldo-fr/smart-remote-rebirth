@@ -22,6 +22,15 @@ def _entity_id(hass: HomeAssistant, entry: ConfigEntry, key: str) -> str:
     raise AssertionError(f"aucune entité {key!r}")
 
 
+async def _enable(hass: HomeAssistant, entry: ConfigEntry, key: str) -> str:
+    """Active une entité désactivée par défaut, puis recharge l'entrée pour la créer."""
+    entity_id = _entity_id(hass, entry, key)
+    er.async_get(hass).async_update_entity(entity_id, disabled_by=None)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    return entity_id
+
+
 def _coordinator(hass: HomeAssistant, entry: ConfigEntry):
     return entry.runtime_data.coordinator
 
@@ -40,7 +49,7 @@ async def test_sleeping_remote_stays_connected_until_three_failures(
 ) -> None:
     """La télécommande s'endort souvent : deux sondages manqués ne la déclarent pas déconnectée."""
     connectivity = _entity_id(hass, loaded_entry, "connectivity")
-    ping = _entity_id(hass, loaded_entry, "ping")
+    force_sync = _entity_id(hass, loaded_entry, "force_sync")
     port = remote.port
     await remote.stop()
 
@@ -49,18 +58,18 @@ async def test_sleeping_remote_stays_connected_until_three_failures(
         state = hass.states.get(connectivity)
         assert state.state == "on", failures
         assert state.attributes["consecutive_failures"] == failures
-        assert hass.states.get(ping).state != "unavailable"
+        assert hass.states.get(force_sync).state != "unavailable"
 
     await _refresh(hass, loaded_entry)
     assert hass.states.get(connectivity).state == "off"
-    assert hass.states.get(ping).state == "unavailable"
+    assert hass.states.get(force_sync).state == "unavailable"
 
     # Réveil : le sondage suivant la retrouve
     await remote.start(port)
     await _refresh(hass, loaded_entry)
     assert hass.states.get(connectivity).state == "on"
     assert hass.states.get(connectivity).attributes["consecutive_failures"] == 0
-    assert hass.states.get(ping).state != "unavailable"
+    assert hass.states.get(force_sync).state != "unavailable"
 
 
 async def test_buttons_are_pushed_again_when_the_remote_wakes_up(
@@ -123,10 +132,21 @@ async def test_force_sync_button_pushes_pending_buttons(
     assert [button["name"] for button in remote.lua_webhook_buttons] == ["Cuisine"]
 
 
+async def test_only_the_ping_button_is_disabled_by_default(hass: HomeAssistant, loaded_entry: ConfigEntry) -> None:
+    registry = er.async_get(hass)
+    disabled = {
+        entity.unique_id.rsplit("_", 1)[-1]
+        for entity in er.async_entries_for_config_entry(registry, loaded_entry.entry_id)
+        if entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    }
+    assert disabled == {"ping"}
+    assert hass.states.get(_entity_id(hass, loaded_entry, "ping")) is None
+
+
 async def test_ping_and_backup_buttons(
     hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
 ) -> None:
-    ping = _entity_id(hass, loaded_entry, "ping")
+    ping = await _enable(hass, loaded_entry, "ping")
     backup = _entity_id(hass, loaded_entry, "backup_config")
 
     await _press(hass, ping)

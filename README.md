@@ -93,7 +93,7 @@ Once the integration is installed and Home Assistant has restarted:
    - Click **Next**. The integration initiates the SRP-6a hardware calculation (~16 seconds).
    - An **8-digit PIN code** (`XXX-XX-XXX`) will appear on the touchscreen of your Smart Remote.
    - Enter this PIN in Home Assistant and validate promptly. *(Note: The remote displays the PIN for about 30 to 45 seconds before putting its screen to sleep. If the screen turns off or the code is rejected, the remote cancels the session: close the dialog and restart pairing to generate a new PIN).*
-4. **All set!** Your remote appears as a device in Home Assistant with its connectivity status sensor (`connectivity`) and its 3 diagnostic action buttons (`force_sync`, `ping`, `backup_config`).
+4. **All set!** Your remote appears as a device in Home Assistant with its connectivity status sensor (`connectivity`) and its diagnostic buttons `force_sync` and `backup_config`. A `ping` button, useful for troubleshooting, is disabled by default: enable it from the device page.
 
 > [!TIP]
 > Once paired, cryptographic session keys are securely stored in Home Assistant. You will **never need to re-enter a PIN code**, even after restarting Home Assistant or rebooting the remote control.
@@ -124,6 +124,100 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
      - `smart_remote_rebirth.set_custom_ui_layout`
      - `smart_remote_rebirth.restore_custom_ui_layout`
    - With several Smart Remotes, these actions require the `entry_id` field (the **Smart Remote** picker) to choose the target remote.
+
+---
+
+## 🔄 Data Updates
+
+- Home Assistant polls the remote over your local network every **60 seconds** by default. Change it under **⚙️ Configure > Advanced settings > Polling interval** (15 to 300 seconds).
+- The remote turns its Wi-Fi off while it sleeps. A missed poll is normal: the remote is only marked **disconnected** after **3 missed polls in a row**, and it is marked connected again on the next successful poll.
+- Picking up the remote or pressing one of its Home Assistant buttons wakes it. The integration polls it right away, and pushes the buttons again if an earlier push failed while it was asleep.
+- Button presses do not wait for polling: the remote calls Home Assistant directly through the webhook.
+
+---
+
+## 💡 Automation Examples
+
+**React to a button of the remote.** Every press fires the `smart_remote_button_pressed` event, with `entity_id`, `domain` and `action` in its data:
+
+```yaml
+automation:
+  - alias: "Smart Remote: movie mode"
+    triggers:
+      - trigger: event
+        event_type: smart_remote_button_pressed
+        event_data:
+          entity_id: scene.movie
+    actions:
+      - action: light.turn_off
+        target:
+          entity_id: light.living_room
+```
+
+**Show the TV screen first in the evening:**
+
+```yaml
+automation:
+  - alias: "Smart Remote: TV first in the evening"
+    triggers:
+      - trigger: time
+        at: "19:00:00"
+    actions:
+      - action: smart_remote_rebirth.set_carousel_order
+        data:
+          items:
+            - "Panasonic TV"
+            - "Home Assistant"
+```
+
+**Rebuild a device screen** with a volume block and three buttons:
+
+```yaml
+action: smart_remote_rebirth.set_custom_ui_layout
+data:
+  device: "Bose SOLO5"
+  top_key: power
+  widgets:
+    - type: volume_channel
+    - type: button
+      key: mute
+    - type: button
+      key: play
+    - type: button
+      key: pause
+```
+
+---
+
+## ⚠️ Known Limitations
+
+- **Sleeping remote:** while the remote sleeps, Home Assistant cannot reach it. Carousel changes, screen edits and the configuration backup fail until it wakes up (pick it up and try again).
+- **One Home Assistant screen:** your entities appear as buttons on a single "Home Assistant" screen. Each push replaces all its buttons.
+- **Frozen firmware:** the remote runs firmware `0.76.4`, which will never be updated. Features that depended on the Sevenhugs cloud (infrared code database, Point Mode, weather) are gone and are not recreated.
+- **No battery sensor:** this firmware does not report the battery level or the charging state over its local API.
+- **Renaming a screen renames its device** on the remote, because the firmware takes a screen's name from its device.
+- **Fixed encryption nonce:** a weakness of the firmware against an attacker on your local network, see [`docs/PROTOCOL_AND_API.md` § 2.5](docs/PROTOCOL_AND_API.md).
+
+---
+
+## 🩺 Troubleshooting
+
+- **The remote is not discovered:** check that it is on the same network as Home Assistant, then enter its IP address manually. A DHCP reservation on your router avoids address changes; if the address changes anyway, discovery updates it, or use **⋮ > Reconfigure** on the integration.
+- **"The remote is busy resetting its security session" or "took too long" while pairing:** wait a minute and retry. If it keeps happening, restart the remote.
+- **The PIN is rejected:** the remote cancels the session when its screen turns off. Close the dialog and start the pairing again to get a new PIN.
+- **The remote shows as disconnected:** it is probably asleep; pick it up. To test the connection on demand, enable the **Ping** button (disabled by default) on the device page.
+- **Buttons of the remote do nothing:**
+  - check that the entity is exposed in **⚙️ Configure**, since entities that are not exposed are refused;
+  - the remote calls the **Local network** URL set in **Settings > System > Network**: it must be an address the remote can reach on your Wi-Fi;
+  - after changing it, open **⚙️ Configure > 🏠 Carousel & Home Assistant Entities** and save: the buttons are pushed again with the new URL.
+- **Home Assistant asks to authenticate again:** the remote was reset or forgot Home Assistant. Follow the notification to pair it again; options and the webhook are kept.
+- **Reporting a bug:** enable debug logs, then download the diagnostics from the device page (no keys or secrets are included) and attach both to the issue.
+
+  ```yaml
+  logger:
+    logs:
+      custom_components.smart_remote_rebirth: debug
+  ```
 
 ---
 

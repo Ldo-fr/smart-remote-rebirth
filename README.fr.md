@@ -93,7 +93,7 @@ Une fois l'intégration installée et Home Assistant redémarré :
    - Cliquez sur **Suivant**. L'intégration initialise le calcul d'empreinte matérielle SRP-6a (~16 secondes).
    - Un **code PIN à 8 chiffres** (`XXX-XX-XXX`) s'affiche sur l'écran tactile de la Smart Remote.
    - Saisissez ce code dans la fenêtre Home Assistant et validez sans attendre. *(Note : La télécommande affiche le code pendant environ 30 à 45 secondes avant de s'éteindre par sécurité. Si l'écran s'éteint ou si le code est refusé, la télécommande réinitialise la session : fermez la fenêtre de dialogue et relancez l'appairage pour générer un nouveau code).*
-4. **C'est prêt !** Votre télécommande apparaît comme un appareil dans Home Assistant avec son capteur d'état de connectivité (`connectivity`) et ses 3 boutons de diagnostic (`force_sync`, `ping`, `backup_config`).
+4. **C'est prêt !** Votre télécommande apparaît comme un appareil dans Home Assistant avec son capteur d'état de connectivité (`connectivity`) et ses boutons de diagnostic `force_sync` et `backup_config`. Un bouton `ping`, utile au dépannage, est désactivé par défaut : activez-le depuis la page de l'appareil.
 
 > [!TIP]
 > Une fois appairée, les clés cryptographiques de session sont conservées de manière sécurisée dans Home Assistant. Vous n'aurez **plus jamais besoin de ressaisir de code PIN**, même après un redémarrage de votre serveur ou de la télécommande.
@@ -124,6 +124,100 @@ Cliquez sur la roue crantée **⚙️ Configurer** de la carte **Smart Remote Re
      - `smart_remote_rebirth.set_custom_ui_layout`
      - `smart_remote_rebirth.restore_custom_ui_layout`
    - Avec plusieurs Smart Remote, ces actions exigent le champ `entry_id` (le sélecteur **Smart Remote**) pour choisir la télécommande ciblée.
+
+---
+
+## 🔄 Mise à jour des données
+
+- Home Assistant interroge la télécommande sur votre réseau local toutes les **60 secondes** par défaut. Réglez cet intervalle dans **⚙️ Configurer > Paramètres avancés > Intervalle de rafraîchissement** (de 15 à 300 secondes).
+- La télécommande coupe son Wi-Fi quand elle se met en veille. Un sondage manqué est donc normal : elle n'est déclarée **déconnectée** qu'après **3 sondages manqués d'affilée**, et redevient connectée au sondage réussi suivant.
+- Prendre la télécommande en main ou appuyer sur l'un de ses boutons Home Assistant la réveille. L'intégration l'interroge aussitôt, et renvoie les boutons si un envoi précédent a échoué pendant sa veille.
+- Les appuis sur les boutons n'attendent pas le sondage : la télécommande appelle directement Home Assistant par le webhook.
+
+---
+
+## 💡 Exemples d'automatisations
+
+**Réagir à un bouton de la télécommande.** Chaque appui émet l'événement `smart_remote_button_pressed`, avec `entity_id`, `domain` et `action` dans ses données :
+
+```yaml
+automation:
+  - alias: "Smart Remote : mode cinéma"
+    triggers:
+      - trigger: event
+        event_type: smart_remote_button_pressed
+        event_data:
+          entity_id: scene.cinema
+    actions:
+      - action: light.turn_off
+        target:
+          entity_id: light.salon
+```
+
+**Afficher l'écran de la télé en premier le soir :**
+
+```yaml
+automation:
+  - alias: "Smart Remote : télé en premier le soir"
+    triggers:
+      - trigger: time
+        at: "19:00:00"
+    actions:
+      - action: smart_remote_rebirth.set_carousel_order
+        data:
+          items:
+            - "Panasonic TV"
+            - "Home Assistant"
+```
+
+**Reconstruire l'écran d'un appareil** avec un bloc volume et trois boutons :
+
+```yaml
+action: smart_remote_rebirth.set_custom_ui_layout
+data:
+  device: "Bose SOLO5"
+  top_key: power
+  widgets:
+    - type: volume_channel
+    - type: button
+      key: mute
+    - type: button
+      key: play
+    - type: button
+      key: pause
+```
+
+---
+
+## ⚠️ Limites connues
+
+- **Télécommande en veille :** pendant sa veille, Home Assistant ne peut pas la joindre. Les changements de carrousel, les modifications d'écran et la sauvegarde de la configuration échouent jusqu'à son réveil (prenez-la en main et réessayez).
+- **Un seul écran Home Assistant :** vos entités apparaissent comme boutons sur un unique écran « Home Assistant ». Chaque envoi remplace tous ses boutons.
+- **Firmware figé :** la télécommande tourne avec le firmware `0.76.4`, qui ne sera plus jamais mis à jour. Les fonctions qui dépendaient du cloud Sevenhugs (base de codes infrarouges, Point Mode, météo) ont disparu et ne sont pas recréées.
+- **Pas de capteur de batterie :** ce firmware ne donne ni le niveau de batterie ni l'état de charge par son API locale.
+- **Renommer un écran renomme son appareil** sur la télécommande, car le firmware tire le nom d'un écran de celui de son appareil.
+- **Nonce de chiffrement fixe :** une faiblesse du firmware face à un attaquant présent sur votre réseau local, voir [`docs/PROTOCOL_AND_API.md` § 2.5](docs/PROTOCOL_AND_API.md).
+
+---
+
+## 🩺 Dépannage
+
+- **La télécommande n'est pas découverte :** vérifiez qu'elle est sur le même réseau que Home Assistant, puis saisissez son adresse IP à la main. Une réservation DHCP sur votre box évite les changements d'adresse ; si l'adresse change quand même, la découverte la met à jour, ou utilisez **⋮ > Reconfigurer** sur l'intégration.
+- **« La télécommande réinitialise sa session de sécurité » ou « a mis trop de temps à répondre » pendant l'appairage :** attendez une minute et réessayez. Si le problème persiste, redémarrez la télécommande.
+- **Le PIN est refusé :** la télécommande annule la session quand son écran s'éteint. Fermez la boîte de dialogue et relancez l'appairage pour obtenir un nouveau PIN.
+- **La télécommande apparaît déconnectée :** elle est sans doute en veille ; prenez-la en main. Pour tester la connexion à la demande, activez le bouton **Ping** (désactivé par défaut) sur la page de l'appareil.
+- **Les boutons de la télécommande ne font rien :**
+  - vérifiez que l'entité est exposée dans **⚙️ Configurer**, car les entités non exposées sont refusées ;
+  - la télécommande appelle l'URL **Réseau local** définie dans **Paramètres > Système > Réseau** : ce doit être une adresse que la télécommande peut joindre sur votre Wi-Fi ;
+  - après l'avoir changée, ouvrez **⚙️ Configurer > 🏠 Carrousel & Entités Home Assistant** et enregistrez : les boutons sont renvoyés avec la nouvelle URL.
+- **Home Assistant demande de s'authentifier à nouveau :** la télécommande a été réinitialisée ou a oublié Home Assistant. Suivez la notification pour l'appairer de nouveau ; les options et le webhook sont conservés.
+- **Signaler un bug :** activez les journaux de débogage, puis téléchargez les diagnostics depuis la page de l'appareil (ils ne contiennent ni clé ni secret) et joignez les deux au ticket.
+
+  ```yaml
+  logger:
+    logs:
+      custom_components.smart_remote_rebirth: debug
+  ```
 
 ---
 

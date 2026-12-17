@@ -65,7 +65,6 @@ class SmartRemoteForceSyncButton(SmartRemoteBaseEntity, ButtonEntity):
     """Bouton pour forcer la synchronisation immédiate de la télémétrie."""
 
     _attr_entity_category: EntityCategory = EntityCategory.DIAGNOSTIC
-    _attr_icon: str = "mdi:sync"
 
     def __init__(
         self,
@@ -105,10 +104,14 @@ class SmartRemoteForceSyncButton(SmartRemoteBaseEntity, ButtonEntity):
 
 
 class SmartRemotePingButton(SmartRemoteBaseEntity, ButtonEntity):
-    """Bouton pour tester la connectivité réseau et réveiller la télécommande."""
+    """Bouton pour tester la connectivité réseau et réveiller la télécommande.
+
+    Désactivé par défaut : le capteur de connectivité et « Forcer la synchronisation » couvrent l'usage
+    courant ; ce bouton ne sert qu'au dépannage.
+    """
 
     _attr_entity_category: EntityCategory = EntityCategory.DIAGNOSTIC
-    _attr_icon: str = "mdi:network-outline"
+    _attr_entity_registry_enabled_default = False
 
     def __init__(
         self,
@@ -148,7 +151,6 @@ class SmartRemoteBackupConfigButton(SmartRemoteBaseEntity, ButtonEntity):
     """Bouton pour sauvegarder et inspecter la configuration de la télécommande."""
 
     _attr_entity_category: EntityCategory = EntityCategory.DIAGNOSTIC
-    _attr_icon: str = "mdi:cloud-download"
 
     def __init__(
         self,
