@@ -348,7 +348,16 @@ class SmartRemoteLuaInjector:
                 return True
 
             fingerprint = self._sync_fingerprint(triggers)
-            if not force and existing_wh_ids and self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT) == fingerprint:
+            last_fingerprint = self.entry.data.get(CONF_LAST_SYNC_FINGERPRINT)
+            if force:
+                reason = "envoi demandé"
+            elif not existing_wh_ids:
+                reason = "écran Home Assistant absent de la télécommande"
+            elif last_fingerprint is None:
+                reason = "aucun envoi réussi enregistré"
+            elif last_fingerprint != fingerprint:
+                reason = "boutons, titre ou ordre modifiés"
+            else:
                 _LOGGER.info(
                     "Boutons inchangés depuis la dernière synchronisation de %s : rien à renvoyer",
                     self._entry_title,
@@ -362,9 +371,10 @@ class SmartRemoteLuaInjector:
 
             # 4. Envoi effectif vers l'assistant Lua avec tolérance de veille et d'erreurs
             _LOGGER.info(
-                "Envoi de %d déclencheurs vers l'assistant Lua Sevenhugs (%s)",
+                "Envoi de %d déclencheurs vers l'assistant Lua Sevenhugs (%s) : %s",
                 len(triggers),
                 self._entry_title,
+                reason,
             )
 
             try:
