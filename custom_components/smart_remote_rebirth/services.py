@@ -25,6 +25,7 @@ from .const import (
     SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
 from .custom_ui import build_custom_ui_payload, resolve_component_id_from_carousel
+from .runtime import SmartRemoteData
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -161,22 +162,13 @@ RESTORE_CUSTOM_UI_LAYOUT_SCHEMA = vol.All(
 # 2. RÉSOLUTION DE LA TÉLÉCOMMANDE CIBLE
 # ============================================================================
 
-def _runtime_value(runtime_data: Any, name: str) -> Any:
-    """Lit un attribut du conteneur d'exécution (accès attribut ou dictionnaire)."""
-    value = getattr(runtime_data, name, None)
-    if value is None and isinstance(runtime_data, Mapping):
-        value = runtime_data.get(name)
-    return value
-
-
-def resolve_runtime_data(hass: HomeAssistant, entry_id: str | None = None) -> Any:
+def resolve_runtime_data(hass: HomeAssistant, entry_id: str | None = None) -> SmartRemoteData:
     """Résout le conteneur d'exécution de la télécommande ciblée par un appel de service.
 
     Sans ``entry_id``, l'appel n'est accepté que si une seule télécommande est chargée :
     avec plusieurs, choisir arbitrairement la première risquerait de modifier la mauvaise.
     """
-    domain_data = getattr(hass, "data", {}).get(DOMAIN, {}) if hasattr(hass, "data") else {}
-    loaded = dict(domain_data) if isinstance(domain_data, Mapping) else {}
+    loaded: dict[str, SmartRemoteData] = dict(hass.data.get(DOMAIN, {}))
     if not loaded:
         raise ServiceValidationError("Aucune télécommande Smart Remote n'est configurée ou chargée")
 
@@ -196,10 +188,9 @@ def resolve_runtime_data(hass: HomeAssistant, entry_id: str | None = None) -> An
     return next(iter(loaded.values()))
 
 
-def _carousel_from_runtime(runtime_data: Any) -> list[dict[str, Any]]:
+def _carousel_from_runtime(runtime_data: SmartRemoteData) -> list[dict[str, Any]]:
     """Extrait la liste carousel_order en cache du coordinateur si disponible."""
-    coordinator = _runtime_value(runtime_data, "coordinator")
-    coord_data = getattr(coordinator, "data", None) if coordinator else None
+    coord_data = runtime_data.coordinator.data
     if isinstance(coord_data, Mapping):
         raw_settings = coord_data.get("raw_settings")
         if isinstance(raw_settings, Mapping) and isinstance(raw_settings.get("carousel_order"), list):
@@ -207,7 +198,7 @@ def _carousel_from_runtime(runtime_data: Any) -> list[dict[str, Any]]:
     return []
 
 
-async def _async_resolve_component_id(client: Any, runtime_data: Any, target: str) -> str:
+async def _async_resolve_component_id(client: Any, runtime_data: SmartRemoteData, target: str) -> str:
     """Résout un nom d'écran ou un component_id à partir du carrousel (cache, sinon télécommande)."""
     carousel = _carousel_from_runtime(runtime_data)
     if not carousel:
@@ -229,8 +220,8 @@ def _call_data(call: Any) -> dict[str, Any]:
 async def _async_handle_set_carousel_order(hass: HomeAssistant, call: Any) -> None:
     data = _call_data(call)
     runtime_data = resolve_runtime_data(hass, data.get(ATTR_ENTRY_ID))
-    client = _runtime_value(runtime_data, "client")
-    coordinator = _runtime_value(runtime_data, "coordinator")
+    client = runtime_data.client
+    coordinator = runtime_data.coordinator
 
     try:
         await client.async_update_carousel_order(
@@ -238,8 +229,7 @@ async def _async_handle_set_carousel_order(hass: HomeAssistant, call: Any) -> No
             webhook_screen_name=data.get(CONF_WEBHOOK_SCREEN_NAME),
             pin_ha_first=data.get(CONF_PIN_HA_FIRST, False),
         )
-        if coordinator is not None and hasattr(coordinator, "async_request_refresh"):
-            await coordinator.async_request_refresh()
+        await coordinator.async_request_refresh()
     except Exception as err:
         raise HomeAssistantError(f"Échec de la mise à jour du carrousel Smart Remote : {err}") from err
 
@@ -247,7 +237,7 @@ async def _async_handle_set_carousel_order(hass: HomeAssistant, call: Any) -> No
 async def _async_handle_set_custom_ui_layout(hass: HomeAssistant, call: Any) -> None:
     data = _call_data(call)
     runtime_data = resolve_runtime_data(hass, data.get(ATTR_ENTRY_ID))
-    client = _runtime_value(runtime_data, "client")
+    client = runtime_data.client
     target = data[ATTR_DEVICE]
 
     try:
@@ -286,7 +276,7 @@ async def _async_handle_set_custom_ui_layout(hass: HomeAssistant, call: Any) -> 
 async def _async_handle_restore_custom_ui_layout(hass: HomeAssistant, call: Any) -> None:
     data = _call_data(call)
     runtime_data = resolve_runtime_data(hass, data.get(ATTR_ENTRY_ID))
-    client = _runtime_value(runtime_data, "client")
+    client = runtime_data.client
     target = data[ATTR_DEVICE]
 
     try:
@@ -307,9 +297,6 @@ SERVICES: tuple[tuple[str, Any, Any], ...] = (
 
 def async_setup_services(hass: HomeAssistant) -> None:
     """Enregistre les services de l'intégration (appelé une seule fois depuis async_setup)."""
-    if not hasattr(hass, "services") or not hasattr(hass.services, "async_register"):
-        return
-
     for service_name, handler, schema in SERVICES:
 
         async def _service(call: Any, _handler: Any = handler) -> None:

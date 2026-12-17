@@ -269,7 +269,7 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 ## 6. Exigences Non-Fonctionnelles, Qualité et CI/CD
 
 1. **Zéro dépendance externe additionnelle** : `manifest.json` déclare `"requirements": []` car l'intégration s'appuie uniquement sur `aiohttp`, `cryptography` et `voluptuous` déjà fournis par Home Assistant Core.
-2. **Qualité du code (Ruff)** : Conformité stricte aux règles `E`, `W`, `F`, `UP`, `I` sur Python 3.12+ (`ruff check custom_components/smart_remote_rebirth`).
+2. **Qualité du code (Ruff)** : Conformité stricte aux règles `E`, `W`, `F`, `UP`, `I` sur Python 3.12+, pour tout le dépôt : intégration, tests et outils (`ruff check .`).
 3. **Conformité HACS & Hassfest** : Validation systématique à chaque push et Pull Request via `.github/workflows/ci.yml`.
 4. **Bilinguisme Français / Anglais** : Toutes les clés de `strings.json` doivent être présentes à l'identique dans `translations/fr.json` et `translations/en.json`.
 

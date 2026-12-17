@@ -18,6 +18,10 @@ ignore = [
     "E501", # line too long
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# Scripts autonomes : ils complètent sys.path (racine du dépôt, .pylib) avant leurs imports
+"tools/*.py" = ["E402"]
+
 [tool.ruff.lint.isort]
 # Style Home Assistant : imports triés par nom sans distinguer "import" et "from"
 force-sort-within-sections = true

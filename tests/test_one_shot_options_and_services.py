@@ -30,7 +30,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 import voluptuous as vol
 
 from custom_components.smart_remote_rebirth import (
-    SevenhugsData,
     async_setup,
     update_listener,
 )
@@ -56,7 +55,8 @@ from custom_components.smart_remote_rebirth.const import (
     SERVICE_SET_CAROUSEL_ORDER,
     SERVICE_SET_CUSTOM_UI_LAYOUT,
 )
-from custom_components.smart_remote_rebirth.entry_updates import OPTIONS_AT_SETUP, async_clear_one_shot_options
+from custom_components.smart_remote_rebirth.entry_updates import async_clear_one_shot_options
+from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from custom_components.smart_remote_rebirth.services import (
     RESTORE_CUSTOM_UI_LAYOUT_SCHEMA,
     SET_CAROUSEL_ORDER_SCHEMA,
@@ -113,7 +113,7 @@ class TestOneShotOptions(UnittestAssertions):
     async def _setup(self, entry: ConfigEntry) -> None:
         entry.add_to_hass(self.hass)
         self.assertTrue(await setup_via_ha(self.hass, entry))
-        sync_task = self.hass.data[DOMAIN][entry.entry_id].get("_sync_task")
+        sync_task = self.hass.data[DOMAIN][entry.entry_id].sync_task
         if sync_task is not None:
             await sync_task
         await asyncio.sleep(0)
@@ -176,7 +176,15 @@ class TestOneShotOptions(UnittestAssertions):
         """Si l'utilisateur a changé les options depuis le setup, rien n'est effacé."""
         entry = _make_entry(self.server, "concurrent", {CONF_DELETE_DEVICES: ["a"]})
         entry.add_to_hass(self.hass)
-        self.hass.data[DOMAIN] = {entry.entry_id: {OPTIONS_AT_SETUP: {CONF_DELETE_DEVICES: ["a"]}}}
+        self.hass.data[DOMAIN] = {
+            entry.entry_id: SmartRemoteData(
+                client=MagicMock(),
+                session=MagicMock(),
+                coordinator=MagicMock(),
+                injector=MagicMock(),
+                options_at_setup={CONF_DELETE_DEVICES: ["a"]},
+            )
+        }
         self.hass.config_entries.async_update_entry(entry, options={CONF_DELETE_DEVICES: ["a", "b"]})  # nouvelle demande de l'utilisateur
 
         self.assertFalse(async_clear_one_shot_options(self.hass, entry, {CONF_DELETE_DEVICES: object()}))
@@ -250,8 +258,8 @@ class TestServiceRegistrationAndTargeting(UnittestAssertions):
     def _add_remote(self, entry_id: str) -> MagicMock:
         client = MagicMock(spec=AsyncSmartRemoteClient)
         client.async_update_carousel_order = AsyncMock()
-        self.hass.data.setdefault(DOMAIN, {})[entry_id] = SevenhugsData(
-            client=client, session=MagicMock(), coordinator=None
+        self.hass.data.setdefault(DOMAIN, {})[entry_id] = SmartRemoteData(
+            client=client, session=MagicMock(), coordinator=AsyncMock(), injector=MagicMock()
         )
         return client
 

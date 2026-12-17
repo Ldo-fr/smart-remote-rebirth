@@ -254,7 +254,7 @@ class TestJalonV06EndToEndIntegration(UnittestAssertions):
         self.assertTrue(setup_ok)
 
         # Attendre la fin de la tâche de synchronisation Lua en arrière-plan
-        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
+        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].sync_task
         if sync_task is not None:
             await sync_task
 
@@ -269,7 +269,7 @@ class TestJalonV06EndToEndIntegration(UnittestAssertions):
     async def test_options_flow_records_reordered_carousel_devices(self) -> None:
         """Vérifie que le réordonnancement des pastilles 📟 dans l'Options Flow enregistre CONF_CAROUSEL_ORDER."""
         await setup_via_ha(self.hass, self.entry)
-        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
+        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].sync_task
         if sync_task is not None:
             await sync_task
 
@@ -301,7 +301,7 @@ class TestJalonV06EndToEndIntegration(UnittestAssertions):
     async def test_options_flow_graphical_custom_ui_wizard(self) -> None:
         """Vérifie l'assistant graphique en 2 étapes (init -> custom_ui) dans la roue crantée ⚙️ Configurer."""
         await setup_via_ha(self.hass, self.entry)
-        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
+        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].sync_task
         if sync_task is not None:
             await sync_task
 
@@ -360,7 +360,7 @@ class TestJalonV06EndToEndIntegration(UnittestAssertions):
 
         self.hass.config_entries.async_update_entry(self.entry, options={CONF_ENTITIES: ["light.salon"]})
         await setup_via_ha(self.hass, self.entry)
-        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].get("_sync_task")
+        sync_task = self.hass.data[DOMAIN][self.entry.entry_id].sync_task
         if sync_task is not None:
             await sync_task
 

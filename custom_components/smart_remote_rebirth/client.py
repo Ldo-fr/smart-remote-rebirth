@@ -259,11 +259,7 @@ class AsyncSmartRemoteClient:
         url = f"http://{self.host}/pair-verify"
 
         try:
-            timeout_param = (
-                aiohttp.ClientTimeout(total=15)
-                if hasattr(aiohttp, "ClientTimeout")
-                else 15
-            )
+            timeout_param = aiohttp.ClientTimeout(total=15)
             raw_m2 = b""
             for attempt in range(2):
                 async with self._session.post(
@@ -460,11 +456,7 @@ class AsyncSmartRemoteClient:
             body = encrypt_api_payload(self._session_write_key, plaintext)
 
         url = f"http://{self.host}{path}"
-        timeout_param = (
-            aiohttp.ClientTimeout(total=15)
-            if hasattr(aiohttp, "ClientTimeout")
-            else 15
-        )
+        timeout_param = aiohttp.ClientTimeout(total=15)
 
         try:
             async with self._session.request(
@@ -550,11 +542,7 @@ class AsyncSmartRemoteClient:
         m1_data = encode_tlv([(0x00, 1), (0x06, 1)])
         url = f"http://{self.host}/pair-setup"
 
-        timeout_param = (
-            aiohttp.ClientTimeout(total=60)
-            if hasattr(aiohttp, "ClientTimeout")
-            else 60
-        )
+        timeout_param = aiohttp.ClientTimeout(total=60)
 
         try:
             raw_m2 = b""
@@ -600,11 +588,7 @@ class AsyncSmartRemoteClient:
             "User-Agent": "okhttp/3.12.0",
         }
         url = f"http://{self.host}/pair-setup"
-        timeout_param = (
-            aiohttp.ClientTimeout(total=30)
-            if hasattr(aiohttp, "ClientTimeout")
-            else 30
-        )
+        timeout_param = aiohttp.ClientTimeout(total=30)
 
         # 2. Envoi de M3 (A et preuve M1)
         m3_data = encode_tlv([(0x06, 3), (0x03, a_bytes), (0x04, m1_proof)])
@@ -760,11 +744,7 @@ class AsyncSmartRemoteClient:
 
         # Étape 1 : Récupération du cookie 7HUGS_SID via GET non chiffré
         cookie_sid: str = ""
-        timeout_param = (
-            aiohttp.ClientTimeout(total=15)
-            if hasattr(aiohttp, "ClientTimeout")
-            else 15
-        )
+        timeout_param = aiohttp.ClientTimeout(total=15)
         try:
             async with self._session.get(setup_url, timeout=timeout_param) as r:
                 # Capture du cookie dans headers ou cookies

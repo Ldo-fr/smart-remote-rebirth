@@ -36,9 +36,9 @@ from .const import (
     CONF_WEBHOOK_SCREEN_NAME,
     DEFAULT_PIN_HA_FIRST,
     DEFAULT_WEBHOOK_SCREEN_NAME,
-    DOMAIN,
 )
 from .entry_updates import async_clear_one_shot_options
+from .runtime import get_runtime_data
 from .webhook import async_finalize_webhook_migration, async_generate_webhook_url
 
 _LOGGER = logging.getLogger(__name__)
@@ -120,15 +120,7 @@ class SmartRemoteLuaInjector:
     @property
     def _entry_title(self) -> str:
         """Retourne le titre ou l'identifiant lisible de l'entrée."""
-        return (
-            getattr(self.entry, "title", None)
-            or (
-                self.entry.data.get(CONF_SERIAL_NUMBER)
-                if hasattr(self.entry, "data") and isinstance(self.entry.data, Mapping)
-                else None
-            )
-            or getattr(self.entry, "entry_id", "smart_remote_rebirth")
-        )
+        return self.entry.title or self.entry.data.get(CONF_SERIAL_NUMBER) or self.entry.entry_id
 
     @property
     def remote_id(self) -> str:
@@ -149,10 +141,9 @@ class SmartRemoteLuaInjector:
             if isinstance(val, str) and val:
                 return val
         # 4. Données de ConfigEntry
-        if hasattr(self.entry, "data") and isinstance(self.entry.data, Mapping):
-            val = self.entry.data.get(CONF_REMOTE_ID) or self.entry.data.get(CONF_SERIAL_NUMBER)
-            if isinstance(val, str) and val:
-                return str(val)
+        val = self.entry.data.get(CONF_REMOTE_ID) or self.entry.data.get(CONF_SERIAL_NUMBER)
+        if isinstance(val, str) and val:
+            return val
         return ""
 
     @property
@@ -273,11 +264,8 @@ class SmartRemoteLuaInjector:
     def _get_existing_webhook_device_ids(self) -> list[str]:
         """Retourne les identifiants d'appareils sevenhugs.control.webhooks déjà présents dans le carrousel."""
         try:
-            domain_data = getattr(self.hass, "data", {}).get(DOMAIN, {}) if hasattr(self.hass, "data") else {}
-            runtime_data = domain_data.get(self.entry.entry_id) if isinstance(domain_data, Mapping) else None
-            coordinator = getattr(runtime_data, "coordinator", None) if runtime_data else None
-            if coordinator is None and isinstance(runtime_data, Mapping):
-                coordinator = runtime_data.get("coordinator")
+            runtime_data = get_runtime_data(self.hass, self.entry.entry_id)
+            coordinator = runtime_data.coordinator if runtime_data is not None else None
             coord_data = getattr(coordinator, "data", None) if coordinator else None
             if not isinstance(coord_data, Mapping):
                 return []
@@ -313,11 +301,11 @@ class SmartRemoteLuaInjector:
         async with self._lock:
             # 1. Résolution de la liste des entités cibles
             if entity_ids is None:
-                options = getattr(self.entry, "options", None)
-                data = getattr(self.entry, "data", None)
-                if isinstance(options, Mapping) and CONF_ENTITIES in options:
+                options = self.entry.options
+                data = self.entry.data
+                if CONF_ENTITIES in options:
                     entity_ids = options.get(CONF_ENTITIES, [])
-                elif isinstance(data, Mapping) and CONF_ENTITIES in data:
+                elif CONF_ENTITIES in data:
                     entity_ids = data.get(CONF_ENTITIES, [])
                 else:
                     entity_ids = []
@@ -422,8 +410,7 @@ class SmartRemoteLuaInjector:
             return
 
         try:
-            opts = getattr(self.entry, "options", None)
-            options = dict(opts) if isinstance(opts, Mapping) else {}
+            options = dict(self.entry.options)
             wh_name = options.get(CONF_WEBHOOK_SCREEN_NAME, DEFAULT_WEBHOOK_SCREEN_NAME)
             if not isinstance(wh_name, str) or not wh_name.strip():
                 wh_name = DEFAULT_WEBHOOK_SCREEN_NAME
@@ -453,8 +440,7 @@ class SmartRemoteLuaInjector:
         except Exception as err:
             _LOGGER.debug("Clôture de la migration du webhook ignorée : %s", err)
         try:
-            options = getattr(self.entry, "options", None)
-            if isinstance(options, Mapping) and options.get(CONF_TRIGGER_RESYNC) is True:
+            if self.entry.options.get(CONF_TRIGGER_RESYNC) is True:
                 async_clear_one_shot_options(self.hass, self.entry, {CONF_TRIGGER_RESYNC: False})
         except Exception as err:
             _LOGGER.debug("Remise à zéro de trigger_resync ignorée : %s", err)
@@ -462,11 +448,9 @@ class SmartRemoteLuaInjector:
     def _notify_coordinator_wake_up(self, reason: str = "lua_sync") -> None:
         """Notifie le coordinateur d'un réveil confirmé suite à une synchronisation réussie."""
         try:
-            runtime_data = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id)
-            coordinator = getattr(runtime_data, "coordinator", None) if runtime_data else None
-            if coordinator is None and isinstance(runtime_data, dict):
-                coordinator = runtime_data.get("coordinator")
-            if coordinator is not None and hasattr(coordinator, "async_handle_wake_up"):
+            runtime_data = get_runtime_data(self.hass, self.entry.entry_id)
+            if runtime_data is not None:
+                coordinator = runtime_data.coordinator
                 self.hass.async_create_task(coordinator.async_handle_wake_up(reason))
         except Exception as err:
             _LOGGER.debug("Notification coordinateur ignorée : %s", err)

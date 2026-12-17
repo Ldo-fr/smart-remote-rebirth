@@ -58,7 +58,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
-    SevenhugsData,
     SevenhugsDataUpdateCoordinator,
 )
 from custom_components.smart_remote_rebirth.binary_sensor import (
@@ -86,6 +85,7 @@ from custom_components.smart_remote_rebirth.const import (
 from custom_components.smart_remote_rebirth.entity import (
     SevenhugsBaseEntity,
 )
+from custom_components.smart_remote_rebirth.runtime import SmartRemoteData
 from tests.unittest_compat import UnittestAssertions
 
 
@@ -298,7 +298,7 @@ class TestSevenhugsBinarySensorPlatform(UnittestAssertions):
 
     async def test_binary_sensor_async_setup_entry(self) -> None:
         """Vérifie l'enregistrement du capteur binaire de connectivité."""
-        self.entry.runtime_data = SevenhugsData(client=self.client, session=MagicMock(), coordinator=self.coord)
+        self.entry.runtime_data = SmartRemoteData(client=self.client, session=MagicMock(), coordinator=self.coord, injector=MagicMock())
         added_entities: list[BinarySensorEntity] = []
 
         await binary_sensor_setup_entry(self.hass, self.entry, added_entities.extend)
@@ -409,7 +409,7 @@ class TestSevenhugsButtonPlatform(UnittestAssertions):
 
     async def test_button_async_setup_entry(self) -> None:
         """Vérifie l'enregistrement des 3 boutons de diagnostic."""
-        self.entry.runtime_data = SevenhugsData(client=self.client, session=MagicMock(), coordinator=self.coord)
+        self.entry.runtime_data = SmartRemoteData(client=self.client, session=MagicMock(), coordinator=self.coord, injector=MagicMock())
         added_entities: list[ButtonEntity] = []
 
         await button_setup_entry(self.hass, self.entry, added_entities.extend)

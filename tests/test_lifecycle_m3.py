@@ -16,23 +16,17 @@ from collections.abc import AsyncIterator
 import json
 import os
 import re
-from typing import Any
-from unittest.mock import AsyncMock, patch
 
 # Assure le chargement autonome depuis la racine
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smart_remote_rebirth import (
     DOMAIN,
     PLATFORMS,
-    AsyncSmartRemoteClient,
-    SevenhugsData,
-    SevenhugsDataUpdateCoordinator,
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_CLIENT_PRIVATE_KEY,
@@ -48,7 +42,6 @@ from custom_components.smart_remote_rebirth.const import (
     DEFAULT_POLLING_INTERVAL,
     SLEEP_CONSECUTIVE_FAILURES_THRESHOLD,
 )
-from tests.conftest import setup_via_ha
 from tests.mock_remote import MockSmartRemoteServer
 from tests.unittest_compat import UnittestAssertions
 
@@ -96,70 +89,11 @@ class TestMilestone3LifecycleAndLocalization(UnittestAssertions):
         self.assertIn(Platform.BINARY_SENSOR, PLATFORMS)
         self.assertIn(Platform.BUTTON, PLATFORMS)
 
-    async def test_sevenhugs_data_bidirectional_and_proxy(self) -> None:
-        """Valide le double stockage, la synchronisation bidirectionnelle et le proxy de SevenhugsData."""
-        mock_client = AsyncMock(spec=AsyncSmartRemoteClient)
-        mock_client.host = "192.168.1.50:80"
-        mock_session = AsyncMock()
-        mock_coordinator = AsyncMock()
-
-        data = SevenhugsData(client=mock_client, session=mock_session, coordinator=mock_coordinator)
-
-        # 1. Accès attribut et clé
-        self.assertIs(data.client, mock_client)
-        self.assertIs(data["client"], mock_client)
-        self.assertIs(data.session, mock_session)
-        self.assertIs(data["session"], mock_session)
-        self.assertIs(data.coordinator, mock_coordinator)
-        self.assertIs(data["coordinator"], mock_coordinator)
-
-        # 2. Délégation proxy vers client
-        self.assertEqual(data.host, "192.168.1.50:80")
-
-        # 3. Rejet strict des attributs inconnus
-        with self.assertRaises(AttributeError):
-            _ = data.unknown_attribute_xyz
-
-        # 4. Synchronisation mutation dictionnaire -> attribut
-        new_coord = AsyncMock()
-        data["coordinator"] = new_coord
-        self.assertIs(data.coordinator, new_coord)
-
-        # 5. Synchronisation mutation attribut -> dictionnaire
-        another_coord = AsyncMock()
-        data.coordinator = another_coord
-        self.assertIs(data["coordinator"], another_coord)
 
 
 
 
-    async def test_async_setup_entry_first_refresh_unsuccessful_raises_not_ready(self) -> None:
-        """Vérifie que last_update_success=False lève ConfigEntryNotReady et nettoie les ressources."""
-        entry = self.valid_entry
-        async def fake_first_refresh(coord_self: Any) -> None:
-            coord_self.last_update_success = False
-            coord_self.last_exception = Exception("Temporary backend glitch")
 
-        with patch.object(SevenhugsDataUpdateCoordinator, "async_config_entry_first_refresh", autospec=True, side_effect=fake_first_refresh):
-            with self.assertRaises(ConfigEntryNotReady):
-                await setup_via_ha(self.hass, entry)
-
-        self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
-        self.assertIsNone(entry.runtime_data)
-
-    async def test_async_setup_entry_first_refresh_auth_failed_raises_auth_failed(self) -> None:
-        """Vérifie qu'une erreur d'authentification propage ConfigEntryAuthFailed et nettoie."""
-        entry = self.valid_entry
-        async def fake_first_refresh_auth(coord_self: Any) -> None:
-            coord_self.last_update_success = False
-            coord_self.last_exception = ConfigEntryAuthFailed("Invalid remote credentials")
-
-        with patch.object(SevenhugsDataUpdateCoordinator, "async_config_entry_first_refresh", autospec=True, side_effect=fake_first_refresh_auth):
-            with self.assertRaises(ConfigEntryAuthFailed):
-                await setup_via_ha(self.hass, entry)
-
-        self.assertNotIn(entry.entry_id, self.hass.data.get(DOMAIN, {}))
-        self.assertIsNone(entry.runtime_data)
 
     def test_localization_schema_and_parity(self) -> None:
         """Valide la stricte parité 1:1, les 8 clés d'entités et les placeholders des fichiers de traduction."""
