@@ -98,6 +98,8 @@ class MockSmartRemoteServer:
         ]
         self.custom_ui_store: dict[str, dict[str, Any]] = {}
         self.restored_custom_ui_ids: list[str] = []
+        # DeviceInfo reçus par PUT /api/devices (renommages)
+        self.renamed_devices: list[dict[str, Any]] = []
 
     async def start(self, port: int = 0) -> None:
         """Démarre le serveur mock sur un port local (dynamique par défaut, ou celui d'un redémarrage)."""
@@ -449,7 +451,12 @@ class MockSmartRemoteServer:
                     rejection = json.dumps({"code": 2075406, "message": "Configurations mismatch"}).encode()
                     return 400, {}, ChaCha20Poly1305(server_write_key).encrypt(API_NONCE, rejection, None)
                 if isinstance(req_data.get("carousel_order"), list):
-                    self.carousel_order = list(req_data["carousel_order"])
+                    # Comme le vrai firmware : l'ordre est appliqué, le nom d'un écran reste celui de son appareil
+                    names = {item.get("id"): item.get("name") for item in self.carousel_order}
+                    self.carousel_order = [
+                        {**item, "name": names[item.get("id")]} if item.get("id") in names else dict(item)
+                        for item in req_data["carousel_order"]
+                    ]
             sn = getattr(self, "serial_number", "a06fe048b48b260139")
             # Réponse du vrai firmware v0.76.4 : ni batterie, ni nom, ni modèle ; l'identité matérielle
             # est dans remotes[0]
@@ -491,6 +498,15 @@ class MockSmartRemoteServer:
                     }
                 )
             resp_obj = [{"category": cat, "devices_info": infos} for cat, infos in by_category.items()]
+        elif path == "/api/devices" and method == "PUT":
+            # Renommage d'un appareil : l'écran du carrousel prend le nouveau nom
+            if isinstance(req_data, dict):
+                item_id = f"{req_data.get('package_id')}:{req_data.get('device_id')}"
+                self.renamed_devices.append(dict(req_data))
+                for item in self.carousel_order:
+                    if item.get("id") == item_id and isinstance(req_data.get("name"), str):
+                        item["name"] = req_data["name"]
+            resp_obj = {}
         elif path == "/api/devices":
             resp_obj = {"url": "/api/devices/sevenhugs.control.webhooks/setup"}
         elif path == "/api/custom/widgets":

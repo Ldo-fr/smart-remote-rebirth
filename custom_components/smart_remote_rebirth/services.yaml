@@ -1,6 +1,6 @@
 set_carousel_order:
   name: Set carousel order
-  description: Reorder, rename, or hide/show screens on the Smart Remote carousel via PATCH /api/settings.
+  description: Reorder, rename, or hide/show screens on the Smart Remote carousel. Order and visibility go through PATCH /api/settings; a new name renames the device behind the screen (PUT /api/devices).
   fields:
     items:
       name: Carousel screens

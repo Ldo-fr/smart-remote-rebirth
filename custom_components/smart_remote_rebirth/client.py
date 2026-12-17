@@ -835,11 +835,8 @@ class AsyncSmartRemoteClient:
             raise SevenhugsConnectionError(f"Validation finale de l'assistant Webhooks échouée ({st_done})")
         return True
 
-    async def async_delete_remote_items(self, item_ids: list[str]) -> int:
-        """Supprime définitivement des appareils (/api/devices) ou des groupes (/api/components-groups) de la télécommande."""
-        if not item_ids:
-            return 0
-
+    async def _async_load_devices_map(self) -> dict[tuple[str, str], dict]:
+        """``DeviceInfo`` des appareils de la télécommande, par ``(package_id, device_id)``."""
         devices_map: dict[tuple[str, str], dict] = {}
         try:
             devices_raw = await self.async_request("GET", "/api/devices")
@@ -853,8 +850,11 @@ class AsyncSmartRemoteClient:
                                 if pkg and dev:
                                     devices_map[(pkg, dev)] = d
         except Exception as err:
-            _LOGGER.debug("Impossible de pré-charger /api/devices avant suppression: %s", err)
+            _LOGGER.debug("Impossible de charger /api/devices: %s", err)
+        return devices_map
 
+    async def _async_load_groups_map(self) -> dict[str, dict]:
+        """``ComponentsGroup`` de la télécommande, par identifiant de groupe."""
         groups_map: dict[str, dict] = {}
         try:
             groups_raw = await self.async_request("GET", "/api/components-groups")
@@ -863,7 +863,46 @@ class AsyncSmartRemoteClient:
                     if isinstance(g, dict) and g.get("id"):
                         groups_map[str(g["id"])] = g
         except Exception as err:
-            _LOGGER.debug("Impossible de pré-charger /api/components-groups avant suppression: %s", err)
+            _LOGGER.debug("Impossible de charger /api/components-groups: %s", err)
+        return groups_map
+
+    async def _async_rename_carousel_items(self, renames: dict[str, str]) -> None:
+        """Renomme les appareils et groupes derrière des écrans du carrousel.
+
+        La télécommande ignore le ``name`` envoyé dans ``carousel_order`` : un écran porte le nom de son
+        appareil. Comme l'application officielle, on renvoie le ``DeviceInfo`` (ou ``ComponentsGroup``)
+        complet avec le nouveau nom, par ``PUT /api/devices`` (ou ``PUT /api/components-groups``).
+        """
+        devices_map = await self._async_load_devices_map()
+        groups_map: dict[str, dict] | None = None
+        for item_id, name in renames.items():
+            pkg_id, _, dev_id = item_id.partition(":")
+            try:
+                if pkg_id == "sevenhugs.control.groups":
+                    if groups_map is None:
+                        groups_map = await self._async_load_groups_map()
+                    group = groups_map.get(dev_id)
+                    if group is None:
+                        _LOGGER.warning("Groupe %s introuvable sur la télécommande : renommage ignoré", item_id)
+                        continue
+                    await self.async_request("PUT", "/api/components-groups", {**group, "name": name})
+                else:
+                    device = devices_map.get((pkg_id, dev_id))
+                    if device is None:
+                        _LOGGER.warning("Appareil %s introuvable sur la télécommande : renommage ignoré", item_id)
+                        continue
+                    await self.async_request("PUT", "/api/devices", {**device, "name": name})
+                _LOGGER.info("Écran %s renommé en « %s » sur la télécommande", item_id, name)
+            except Exception as err:
+                _LOGGER.warning("Échec du renommage de %s sur la télécommande : %s", item_id, err)
+
+    async def async_delete_remote_items(self, item_ids: list[str]) -> int:
+        """Supprime définitivement des appareils (/api/devices) ou des groupes (/api/components-groups) de la télécommande."""
+        if not item_ids:
+            return 0
+
+        devices_map = await self._async_load_devices_map()
+        groups_map = await self._async_load_groups_map()
 
         deleted_count = 0
         deleted_set: set[str] = set()
@@ -925,6 +964,18 @@ class AsyncSmartRemoteClient:
             webhook_screen_name=webhook_screen_name,
             pin_ha_first=pin_ha_first,
         )
+        current_names = {
+            str(item.get("id")): item.get("name") for item in current_carousel if isinstance(item, dict)
+        }
+        renames = {
+            str(item["id"]): str(item["name"])
+            for item in new_carousel
+            if isinstance(item.get("name"), str)
+            and str(item["id"]) in current_names
+            and item["name"] != current_names[str(item["id"])]
+        }
+        if renames:
+            await self._async_rename_carousel_items(renames)
         if new_carousel != current_carousel:
             await self._async_patch_carousel_order(settings, new_carousel)
         return new_carousel
