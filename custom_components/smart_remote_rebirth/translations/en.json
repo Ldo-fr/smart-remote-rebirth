@@ -178,6 +178,12 @@
     },
     "backup_invalid": {
       "message": "The Smart Remote returned no configuration to back up"
+    },
+    "no_screens_backup": {
+      "message": "No screen backup for this Smart Remote: press \"Backup configuration\" first"
+    },
+    "screens_restore_failed": {
+      "message": "Could not restore the screens on the Smart Remote: {error}"
     }
   }
 }

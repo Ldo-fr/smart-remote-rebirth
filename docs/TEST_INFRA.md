@@ -36,6 +36,7 @@ gestionnaire de flux, registres d'appareils et d'entités, pile HTTP, registre d
 | `test_diagnostics.py` | Diagnostics téléchargeables, sans aucun secret |
 | `test_dynamic_api_version.py` | Négociation de la version d'API avec les anciens firmwares |
 | `test_real_remote_behaviour.py` | Comportements relevés sur une vraie télécommande : `config_id` exigé pour modifier le carrousel, écrans renommés par leur appareil (`PUT /api/devices`), refus sans reconnexion, sauvegarde de la configuration conservée au rechargement et supprimée avec l'intégration |
+| `test_screens_backup.py` | Sauvegarde du carrousel et des grilles 6x12 par le bouton, restauration par `restore_screens` (ordre, noms, visibilité, grilles), écrans disparus depuis la sauvegarde, absence de sauvegarde, erreurs traduites |
 | `test_translations.py` | Chaque erreur levée a son message, avec les bons placeholders, en anglais et en français ; mêmes clés dans toutes les langues ; chaque bouton a son icône dans `icons.json` |
 
 Les nouveaux tests s'écrivent de préférence dans ce style : passer par `hass.config_entries`, les

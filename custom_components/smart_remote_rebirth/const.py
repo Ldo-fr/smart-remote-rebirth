@@ -55,6 +55,7 @@ DEFAULT_PIN_HA_FIRST = True
 SERVICE_SET_CAROUSEL_ORDER = "set_carousel_order"
 SERVICE_SET_CUSTOM_UI_LAYOUT = "set_custom_ui_layout"
 SERVICE_RESTORE_CUSTOM_UI_LAYOUT = "restore_custom_ui_layout"
+SERVICE_RESTORE_SCREENS = "restore_screens"
 DEFAULT_EXPOSED_DOMAINS: list[str] = [
     "light",
     "switch",

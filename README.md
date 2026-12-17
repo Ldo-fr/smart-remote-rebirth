@@ -48,7 +48,7 @@ Native **Home Assistant** integration (compatible with HACS / Marketplace) and l
 | **Carousel Ordering & Screen Renaming** | ✅ Operational | Reorder screens in the remote carousel, rename or hide screens, and pin the Home Assistant screen first via UI or `smart_remote_rebirth.set_carousel_order`. |
 | **6x12 Custom UI Touchscreen Grid Builder** | ✅ Operational | 1-click per-device graphical editor in **⚙️ Configure** (and `set_custom_ui_layout` / `restore_custom_ui_layout` services) to customize the `6x12` grid (`volume_channel`, `navigation`, `numpad`, `2x2` buttons, long-press, multi-page auto-pagination). |
 | **Lua Assistant Injector** | ✅ Operational | Automated webhook button provisioning pushed directly to the remote's embedded HTTP server. |
-| **Maintenance Buttons & HA Diagnostics** | ✅ Operational | Dedicated buttons (`force_sync`, `ping`, `backup_config`) and anonymized Home Assistant diagnostics download (`diagnostics.py`). |
+| **Maintenance Buttons & HA Diagnostics** | ✅ Operational | Dedicated buttons (`force_sync`, `ping`, `backup_config`), screen restore from the backup (`restore_screens`) and anonymized Home Assistant diagnostics download (`diagnostics.py`). |
 | **Native Rich UI Injection (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 💡 Planned Later | Exploratory research track to leverage the firmware's built-in UI templates (dimmer sliders, color wheels, dedicated media controls). |
 
 ---
@@ -123,7 +123,18 @@ Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integra
      - `smart_remote_rebirth.set_carousel_order`
      - `smart_remote_rebirth.set_custom_ui_layout`
      - `smart_remote_rebirth.restore_custom_ui_layout`
+     - `smart_remote_rebirth.restore_screens` (see [Backing Up & Restoring Screens](#-backing-up--restoring-screens))
    - With several Smart Remotes, these actions require the `entry_id` field (the **Smart Remote** picker) to choose the target remote.
+
+---
+
+## 💾 Backing Up & Restoring Screens
+
+1. Press the **Backup configuration** button on the device page. Home Assistant saves the carousel (order, screen names, hidden screens) and the 6x12 grid of each device. Its attributes show when it was taken and how many screens and grids it holds. Each press replaces the previous backup.
+2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel.
+
+> [!NOTE]
+> The backup covers what the integration can write back. It does **not** contain the devices themselves or their infrared codes, and it only applies to devices still on the remote: a device deleted and added again usually gets a new identifier, so a factory reset cannot be undone this way. The official app relinked a reset remote to its configuration through the Sevenhugs cloud, which no longer exists.
 
 ---
 

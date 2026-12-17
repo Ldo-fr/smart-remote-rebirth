@@ -1,14 +1,21 @@
 """Sauvegarde de la configuration de la télécommande dans le stockage de Home Assistant.
 
-``GET /api/config`` renvoie l'identité de la configuration active (``config_id``, ``config_name``)
-et sa clé (``config_key``) : de quoi la restaurer avec ``PUT /api/config`` après une réinitialisation.
+Deux parties :
+
+- l'identité de la configuration active (``GET /api/config`` : ``config_id``, ``config_name`` et sa clé
+  ``config_key``). L'application officielle l'envoyait par ``PUT /api/config`` pour rattacher une
+  télécommande neuve à une configuration existante, dont le contenu venait du cloud Sevenhugs, fermé :
+  elle ne permet plus de restaurer les écrans, et sert seulement de trace ;
+- les écrans (``screens``) : ordre, noms et visibilité du carrousel, et grilles 6x12, que le service
+  ``restore_screens`` réécrit sur la télécommande.
+
 La clé est un secret : elle reste dans un fichier privé de ``.storage`` et n'apparaît ni dans les
 attributs ni dans les diagnostics.
 """
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -19,13 +26,21 @@ from .const import DOMAIN
 STORAGE_VERSION = 1
 
 
+class ScreensBackup(TypedDict):
+    """Écrans sauvegardés (``AsyncSmartRemoteClient.async_export_screens``)."""
+
+    carousel_order: list[dict[str, Any]]
+    custom_ui: dict[str, dict[str, Any]]
+
+
 class ConfigBackup(TypedDict):
-    """Configuration sauvegardée."""
+    """Configuration sauvegardée. ``screens`` manque dans les sauvegardes faites avant la 0.11."""
 
     saved_at: str
     config_id: str
     config_name: str | None
     config_key: str
+    screens: NotRequired[ScreensBackup]
 
 
 def _store(hass: HomeAssistant, entry_id: str) -> Store[ConfigBackup]:

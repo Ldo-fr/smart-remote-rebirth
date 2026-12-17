@@ -178,6 +178,12 @@
     },
     "backup_invalid": {
       "message": "La Smart Remote n'a renvoyé aucune configuration à sauvegarder"
+    },
+    "no_screens_backup": {
+      "message": "Aucune sauvegarde des écrans pour cette Smart Remote : appuyez d'abord sur « Sauvegarder la configuration »"
+    },
+    "screens_restore_failed": {
+      "message": "Échec de la restauration des écrans sur la Smart Remote : {error}"
     }
   }
 }

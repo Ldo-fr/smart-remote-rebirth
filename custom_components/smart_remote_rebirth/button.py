@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .backup import ConfigBackup, async_load_backup, async_save_backup, parse_config_info
+from .backup import ConfigBackup, ScreensBackup, async_load_backup, async_save_backup, parse_config_info
 from .client import SmartRemoteAuthError, SmartRemoteConnectionError
 from .const import DOMAIN
 from .coordinator import SmartRemoteDataUpdateCoordinator
@@ -170,20 +170,29 @@ class SmartRemoteBackupConfigButton(SmartRemoteBaseEntity, ButtonEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Identité de la configuration sauvegardée (jamais sa clé)."""
+        """Identité de la configuration et nombre d'écrans sauvegardés (jamais la clé)."""
         if self._last_backup is None:
             return {}
+        screens = self._last_backup.get("screens")
         return {
             "config_id": self._last_backup["config_id"],
             "config_name": self._last_backup["config_name"],
             "saved_at": self._last_backup["saved_at"],
+            # Sauvegarde antérieure à la 0.11 : pas d'écrans, restore_screens la refusera
+            "screens": len(screens["carousel_order"]) if screens else 0,
+            "custom_layouts": len(screens["custom_ui"]) if screens else 0,
         }
 
     async def async_press(self) -> None:
-        """Récupère la configuration de la télécommande et l'enregistre dans Home Assistant."""
+        """Récupère la configuration et les écrans de la télécommande et les enregistre dans Home Assistant."""
         _LOGGER.debug("Récupération de la configuration pour %s", self.entry.title)
         try:
             backup = parse_config_info(await self.client.async_request("GET", "/api/config"))
+            if backup is not None:
+                exported = await self.client.async_export_screens()
+                backup["screens"] = ScreensBackup(
+                    carousel_order=exported["carousel_order"], custom_ui=exported["custom_ui"]
+                )
         except SmartRemoteAuthError as err:
             _LOGGER.error("Session non authentifiée lors du backup sur %s : %s", self.entry.title, err)
             raise HomeAssistantError(
