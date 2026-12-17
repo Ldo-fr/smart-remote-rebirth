@@ -231,7 +231,7 @@ class SmartRemoteDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.name,
             reason,
         )
-        self._resync_task = self.hass.async_create_task(injector.async_sync_entities())
+        self._resync_task = self.hass.async_create_task(injector.async_sync_screens(force=False))
         return True
 
     async def async_cancel_pending_resync(self) -> None:

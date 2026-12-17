@@ -9,7 +9,7 @@ et l'automatisation de l'assistant Lua Webhooks.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import json
 import logging
 from typing import Any
@@ -954,7 +954,7 @@ class AsyncSmartRemoteClient:
         self,
         ordered_items: list[str | dict[str, Any]] | None = None,
         *,
-        webhook_screen_name: str | None = None,
+        names: Mapping[str, str] | None = None,
         pin_ha_first: bool = False,
     ) -> list[dict[str, Any]]:
         """Met à jour l'ordre, le nom et la visibilité du carrousel via PATCH /api/settings."""
@@ -967,7 +967,7 @@ class AsyncSmartRemoteClient:
         new_carousel = merge_carousel_order(
             current_carousel,
             ordered_items,
-            webhook_screen_name=webhook_screen_name,
+            names=names,
             pin_ha_first=pin_ha_first,
         )
         current_names = {
@@ -995,14 +995,16 @@ class AsyncSmartRemoteClient:
         items = [dict(item) for item in carousel if isinstance(item, dict) and item.get("id")]
         return {"carousel_order": items}
 
-    async def async_restore_screens(self, screens: dict[str, Any]) -> dict[str, Any]:
+    async def async_restore_screens(
+        self, screens: dict[str, Any], ha_screens: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
         """Réécrit une copie faite par ``async_export_screens`` sur les écrans encore présents.
 
         Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans ``missing`` ; ceux ajoutés
         depuis restent à la suite du carrousel. Les grilles 6x12 des sauvegardes antérieures à la 0.12
-        sont ignorées. L'écran Home Assistant change d'identifiant à chaque envoi des boutons (il est
-        supprimé puis recréé) : il est retrouvé par son paquet, et son nom sauvegardé est renvoyé dans
-        ``webhook_screen_name``.
+        sont ignorées. Un écran Home Assistant change d'identifiant à chaque envoi de ses boutons : il est
+        retrouvé par son nom dans ``ha_screens`` (nom → appareil actuel), ou s'il est seul des deux côtés.
+        Son nom n'est pas réécrit : il vient des options de l'intégration.
         """
         settings = await self.async_request("GET", "/api/settings")
         carousel = settings.get("carousel_order") if isinstance(settings, dict) else None
@@ -1011,36 +1013,61 @@ class AsyncSmartRemoteClient:
             if isinstance(item, dict) and item.get("id")
         }
         current_webhooks = [item_id for item_id in current_ids if item_id.startswith(WEBHOOKS_PACKAGE_PREFIX)]
+        by_name = {name.strip().lower(): device for name, device in (ha_screens or {}).items()}
+        saved_carousel = [item for item in screens.get("carousel_order") or [] if isinstance(item, dict) and item.get("id")]
+        saved_webhooks = [item for item in saved_carousel if str(item["id"]).startswith(WEBHOOKS_PACKAGE_PREFIX)]
 
-        def resolve(item_id: str) -> str:
-            if item_id.startswith(WEBHOOKS_PACKAGE_PREFIX) and len(current_webhooks) == 1:
+        def resolve(item: dict[str, Any]) -> str:
+            item_id = str(item["id"])
+            if not item_id.startswith(WEBHOOKS_PACKAGE_PREFIX):
+                return item_id
+            name = item.get("name")
+            if isinstance(name, str) and name.strip().lower() in by_name:
+                return by_name[name.strip().lower()]
+            if len(current_webhooks) == 1 and len(saved_webhooks) == 1:
                 return current_webhooks[0]
             return item_id
 
-        saved_carousel = [item for item in screens.get("carousel_order") or [] if isinstance(item, dict) and item.get("id")]
-        missing = sorted(
-            {str(item["id"]) for item in saved_carousel if resolve(str(item["id"])) not in current_ids}
-        )
-
+        missing = sorted({str(item["id"]) for item in saved_carousel if resolve(item) not in current_ids})
         ordered: list[str | dict[str, Any]] = []
-        webhook_screen_name: str | None = None
         for item in saved_carousel:
-            item_id = resolve(str(item["id"]))
+            item_id = resolve(item)
             if item_id not in current_ids:
                 continue
             spec: dict[str, Any] = {"id": item_id, "hidden": bool(item.get("hidden", False))}
-            if isinstance(item.get("name"), str) and item["name"].strip():
-                spec["name"] = item["name"]
-                if item_id.startswith(WEBHOOKS_PACKAGE_PREFIX):
-                    webhook_screen_name = item["name"].strip()
+            name = item.get("name")
+            if isinstance(name, str) and name.strip() and not item_id.startswith(WEBHOOKS_PACKAGE_PREFIX):
+                spec["name"] = name
             ordered.append(spec)
         if ordered:
             await self.async_update_carousel_order(ordered)
-        return {
-            "screens": len(ordered),
-            "missing": missing,
-            "webhook_screen_name": webhook_screen_name,
-        }
+        return {"screens": len(ordered), "missing": missing}
+
+    async def async_list_webhook_screens(self) -> list[str]:
+        """Identifiants des appareils Webhooks présents dans le carrousel."""
+        settings = await self.async_request("GET", "/api/settings")
+        carousel = settings.get("carousel_order") if isinstance(settings, dict) else None
+        if not isinstance(carousel, list):
+            raise SmartRemoteConnectionError("Réponse de /api/settings sans carousel_order")
+        return [
+            str(item["id"])
+            for item in carousel
+            if isinstance(item, dict) and str(item.get("id", "")).startswith(WEBHOOKS_PACKAGE_PREFIX)
+        ]
+
+    async def async_create_webhook_screen(self, triggers: Sequence[dict[str, Any] | str]) -> str:
+        """Crée un écran Webhooks avec ces boutons et retourne l'identifiant de son appareil.
+
+        Chaque passage par l'assistant crée un nouvel appareil, ajouté en fin de carrousel : il est
+        retrouvé en comparant les appareils Webhooks avant et après.
+        """
+        before = set(await self.async_list_webhook_screens())
+        if not await self.async_push_webhooks(triggers):
+            raise SmartRemoteConnectionError("L'assistant Webhooks n'a pas créé l'écran")
+        created = [item_id for item_id in await self.async_list_webhook_screens() if item_id not in before]
+        if len(created) != 1:
+            raise SmartRemoteConnectionError(f"Écran Webhooks créé introuvable dans le carrousel : {created}")
+        return created[0]
 
     async def _async_patch_carousel_order(self, settings: Any, carousel: list[dict[str, Any]]) -> None:
         """Envoie le nouvel ordre du carrousel.

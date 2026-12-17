@@ -8,8 +8,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 import pytest
 
-from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, DOMAIN
-from tests.conftest import async_set_options
+from custom_components.smart_remote_rebirth.const import DOMAIN
+from tests.conftest import async_set_options, screens_option
 from tests.mock_remote import MockSmartRemoteServer
 
 
@@ -80,7 +80,7 @@ async def test_buttons_are_pushed_again_when_the_remote_wakes_up(
     port = remote.port
     await remote.stop()
 
-    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    await async_set_options(hass, loaded_entry, **screens_option(["light.kitchen"]))
     # Rechargement pendant le sommeil : le setup échoue puis réessaiera
     assert loaded_entry.state is ConfigEntryState.SETUP_RETRY
 
@@ -96,13 +96,13 @@ async def test_failed_sync_is_retried_on_reconnection(
     hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
 ) -> None:
     hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
-    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    await async_set_options(hass, loaded_entry, **screens_option(["light.kitchen"]))
     injector = loaded_entry.runtime_data.injector
     port = remote.port
     await remote.stop()
     remote.lua_webhook_buttons.clear()
 
-    assert await injector.async_sync_entities() is False
+    assert await injector.async_sync_screens() is False
     assert injector.pending_resync is True
     await _refresh(hass, loaded_entry)  # Échec de sondage pendant le sommeil
 
@@ -118,7 +118,7 @@ async def test_force_sync_button_pushes_pending_buttons(
     hass: HomeAssistant, loaded_entry: ConfigEntry, remote: MockSmartRemoteServer
 ) -> None:
     hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
-    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    await async_set_options(hass, loaded_entry, **screens_option(["light.kitchen"]))
     remote.lua_webhook_buttons.clear()
     force_sync = _entity_id(hass, loaded_entry, "force_sync")
 

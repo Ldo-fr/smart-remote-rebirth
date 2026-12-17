@@ -12,7 +12,7 @@ et l'intégrité de l'Options Flow sous des conditions adverses :
    - Fuzzing des bornes de polling_interval : 15, 300, 14 (rejet), 301 (rejet),
      0 (rejet), négatifs (rejet), flottants (15.0, 14.9, 300.9), chaînes ("60", "abc"),
      None et structures non scalaires.
-   - Fuzzing de CONF_ENTITIES : listes vides, None, scalaires chaînes isolées,
+   - Fuzzing des écrans Home Assistant : listes vides, None, scalaires chaînes isolées,
      tuples, entiers, dictionnaires et doublons d'entités.
 2. Résilience du gestionnaire SmartRemoteOptionsFlowHandler :
    - Initialisation avec config_entry.options corrompu (None, scalaires, types invalides).
@@ -49,15 +49,16 @@ from custom_components.smart_remote_rebirth import (
 )
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
+    CONF_CAROUSEL_ORDER,
     CONF_CLIENT_PRIVATE_KEY,
     CONF_CLIENT_PUBLIC_KEY,
     CONF_CONTROLLER_ID,
-    CONF_ENTITIES,
     CONF_HOST,
     CONF_POLLING_INTERVAL,
     CONF_PORT,
     CONF_REMOTE_ID,
     CONF_REMOTE_PUBLIC_KEY,
+    CONF_SCREENS,
     CONF_SERIAL_NUMBER,
     CONF_SESSION_READ_KEY,
     CONF_SESSION_WRITE_KEY,
@@ -93,9 +94,9 @@ class TestSevenhugsOptionsFlowSchemaFuzzing(UnittestAssertions):
         """Extrait le schéma data_schema généré par le gestionnaire."""
         if custom_options is not None:
             self.hass.config_entries.async_update_entry(self.entry, options=custom_options)
-        form = await self.handler.async_step_carousel(None)
+        form = await self.handler.async_step_advanced(None)
         self.assertEqual(form["type"], FlowResultType.FORM)
-        self.assertEqual(form["step_id"], "carousel")
+        self.assertEqual(form["step_id"], "advanced")
         return form["data_schema"]
 
 
@@ -132,11 +133,11 @@ class TestSevenhugsOptionsFlowSchemaFuzzing(UnittestAssertions):
         corrupted_initializations = [
             None,
             {},
-            {CONF_ENTITIES: None},
-            {CONF_ENTITIES: "light.single"},
-            {CONF_ENTITIES: 12345},
-            {CONF_ENTITIES: ("light.a", "switch.b")},
-            {CONF_ENTITIES: {"bad": "structure"}},
+            {CONF_SCREENS: None},
+            {CONF_SCREENS: "light.single"},
+            {CONF_SCREENS: [12345, {"id": None}, {"id": "a", "name": 3, "entities": "light.x"}]},
+            {CONF_SCREENS: [{"id": "a"}, {"id": "a"}], CONF_CAROUSEL_ORDER: "bad"},
+            {CONF_CAROUSEL_ORDER: [None, 3, "home_assistant:unknown"]},
             {CONF_POLLING_INTERVAL: "invalid_int"},
             {CONF_TRIGGER_RESYNC: "not_a_bool"},
         ]
@@ -150,16 +151,15 @@ class TestSevenhugsOptionsFlowSchemaFuzzing(UnittestAssertions):
                     options=opts,
                 )
                 handler = new_options_flow(self.hass, entry)
-                form = await handler.async_step_carousel(None)
-                self.assertEqual(form["type"], FlowResultType.FORM)
-                self.assertIn("data_schema", form)
-
-                # Extraction de la valeur par défaut pour entities dans le formulaire
-                schema_dict = form["data_schema"].schema
-                for k, v in schema_dict.items():
-                    if getattr(k, "schema", None) == CONF_ENTITIES:
-                        default_ent = k.default() if callable(getattr(k, "default", None)) else getattr(k, "default", None)
-                        self.assertIsInstance(default_ent, list)
+                for step in (
+                    handler.async_step_ha_screens,
+                    handler.async_step_ha_screen_edit,
+                    handler.async_step_carousel,
+                    handler.async_step_advanced,
+                ):
+                    form = await step(None)
+                    self.assertEqual(form["type"], FlowResultType.FORM)
+                    self.assertIn("data_schema", form)
 
 
 class TestSevenhugsOptionsFlowHandlerExecution(UnittestAssertions):
@@ -179,7 +179,7 @@ class TestSevenhugsOptionsFlowHandlerExecution(UnittestAssertions):
                 CONF_POLLING_INTERVAL: 45,
                 CONF_AUTO_SYNC_WEBHOOKS: True,
                 CONF_TIMEOUT: 12,
-                CONF_ENTITIES: ["light.desk"],
+                CONF_SCREENS: [{"id": "s1", "name": "Bureau", "entities": ["light.desk"]}],
                 CONF_TRIGGER_RESYNC: False,
             },
         )
@@ -188,43 +188,25 @@ class TestSevenhugsOptionsFlowHandlerExecution(UnittestAssertions):
 
 
 
-    async def test_direct_submission_preserves_exact_user_input(self) -> None:
-        """Garantit que async_step_init(user_input) retourne CREATE_ENTRY sans altérer les données."""
-        user_input = {
-            CONF_ENTITIES: ["light.living_room", "switch.lamp"],
-            CONF_TRIGGER_RESYNC: True,
-            CONF_POLLING_INTERVAL: 90,
-            CONF_AUTO_SYNC_WEBHOOKS: False,
-            CONF_TIMEOUT: 15,
-        }
-        res = await self.handler.async_step_init(user_input)
+    async def test_advanced_submission_keeps_the_other_options_and_resends(self) -> None:
+        """Les paramètres avancés ne touchent qu'à leurs champs, et demandent un renvoi des écrans."""
+        res = await self.handler.async_step_advanced({CONF_POLLING_INTERVAL: 90, CONF_TIMEOUT: 15})
         self.assertEqual(res["type"], FlowResultType.CREATE_ENTRY)
         self.assertEqual(res["title"], "")
-        self.assertEqual(res["data"], user_input)
+        self.assertEqual(
+            res["data"],
+            {
+                CONF_POLLING_INTERVAL: 90,
+                CONF_AUTO_SYNC_WEBHOOKS: True,
+                CONF_TIMEOUT: 15,
+                CONF_SCREENS: self.entry.options[CONF_SCREENS],
+                CONF_TRIGGER_RESYNC: True,
+            },
+        )
 
-    async def test_direct_submission_empty_dict(self) -> None:
-        """Vérifie qu'une soumission directe d'un dictionnaire vide ne lève aucune exception."""
-        res = await self.handler.async_step_init({})
-        self.assertEqual(res["type"], FlowResultType.CREATE_ENTRY)
-        self.assertEqual(res["data"], {})
-
-    async def test_direct_submission_legacy_keys_preservation(self) -> None:
-        """Vérifie que les soumissions historiques à 3 clés ne sont pas tronquées ni rejetées."""
-        legacy_input = {
-            CONF_POLLING_INTERVAL: 120,
-            CONF_AUTO_SYNC_WEBHOOKS: True,
-            CONF_TIMEOUT: 20,
-        }
-        res = await self.handler.async_step_init(legacy_input)
-        self.assertEqual(res["type"], FlowResultType.CREATE_ENTRY)
-        self.assertEqual(res["data"], legacy_input)
-
-    async def test_direct_submission_single_key(self) -> None:
-        """Vérifie qu'une soumission partielle à clé unique passe sans exception."""
-        single_input = {CONF_POLLING_INTERVAL: 15}
-        res = await self.handler.async_step_init(single_input)
-        self.assertEqual(res["type"], FlowResultType.CREATE_ENTRY)
-        self.assertEqual(res["data"], single_input)
+    async def test_menu_ignores_unexpected_input(self) -> None:
+        res = await self.handler.async_step_init({CONF_POLLING_INTERVAL: 15})
+        self.assertEqual(res["type"], FlowResultType.MENU)
 
 
 class TestSevenhugsOptionsFlowConcurrencyAndRapidSubmissions(UnittestAssertions):
@@ -271,13 +253,10 @@ class TestSevenhugsOptionsFlowConcurrencyAndRapidSubmissions(UnittestAssertions)
         for cycle in range(25):
             handler = new_options_flow(self.hass, self.entry)
             new_options = {
-                CONF_ENTITIES: [f"light.room_{cycle}", "switch.socket"],
-                CONF_TRIGGER_RESYNC: (cycle % 2 == 0),
                 CONF_POLLING_INTERVAL: 15 + (cycle % 10) * 10,
-                CONF_AUTO_SYNC_WEBHOOKS: True,
                 CONF_TIMEOUT: 10 + (cycle % 5),
             }
-            res = await handler.async_step_init(new_options)
+            res = await handler.async_step_advanced(new_options)
             self.assertEqual(res["type"], FlowResultType.CREATE_ENTRY)
             self.hass.config_entries.async_update_entry(self.entry, options=res["data"])
 
@@ -298,14 +277,9 @@ class TestSevenhugsOptionsFlowConcurrencyAndRapidSubmissions(UnittestAssertions)
         """Exécute 30 soumissions d'options asynchrones strictement simultanées."""
         async def submit_worker(worker_id: int) -> dict[str, Any]:
             h = new_options_flow(self.hass, self.entry)
-            payload = {
-                CONF_ENTITIES: [f"light.concurrent_{worker_id}"],
-                CONF_TRIGGER_RESYNC: False,
-                CONF_POLLING_INTERVAL: 15 + (worker_id % 20),
-                CONF_AUTO_SYNC_WEBHOOKS: bool(worker_id % 2),
-                CONF_TIMEOUT: 10 + (worker_id % 5),
-            }
-            step_res = await h.async_step_init(payload)
+            h._editing_screen = None  # noqa: SLF001 - « Ajouter un écran »
+            payload = {"name": f"Écran {worker_id}", "entities": [f"light.concurrent_{worker_id}"]}
+            step_res = await h.async_step_ha_screen_edit(payload)
             self.assertEqual(step_res["type"], FlowResultType.CREATE_ENTRY)
             return step_res["data"]
 
@@ -315,8 +289,8 @@ class TestSevenhugsOptionsFlowConcurrencyAndRapidSubmissions(UnittestAssertions)
 
         # Vérification qu'aucun payload n'a été corrompu ou croisé
         for i, res in enumerate(results):
-            self.assertEqual(res[CONF_ENTITIES], [f"light.concurrent_{i}"])
-            self.assertEqual(res[CONF_POLLING_INTERVAL], 15 + (i % 20))
+            self.assertEqual(res[CONF_SCREENS][-1]["entities"], [f"light.concurrent_{i}"])
+            self.assertEqual(res[CONF_SCREENS][-1]["name"], f"Écran {i}")
 
 
 
@@ -362,13 +336,10 @@ class TestSevenhugsOptionsFlowLifecycleIntegration(UnittestAssertions):
     async def test_duplicate_entities_deduplicated_by_lua_injector(self) -> None:
         """Vérifie que des entités en doublon soumises dans les options sont dédupliquées par l'injecteur."""
         handler = new_options_flow(self.hass, self.entry)
-        res = await handler.async_step_init({
-            CONF_ENTITIES: [
-                "light.living_room",
-                "LIGHT.LIVING_ROOM",
-                "switch.hallway",
-            ],
-            CONF_TRIGGER_RESYNC: True,
+        handler._editing_screen = None  # noqa: SLF001 - « Ajouter un écran »
+        res = await handler.async_step_ha_screen_edit({
+            "name": "Salon",
+            "entities": ["light.living_room", "LIGHT.LIVING_ROOM", "switch.hallway"],
         })
         self.hass.config_entries.async_update_entry(self.entry, options=res["data"])
 
@@ -376,7 +347,7 @@ class TestSevenhugsOptionsFlowLifecycleIntegration(UnittestAssertions):
         injector = runtime_data.injector
 
         # Déclenche la construction des déclencheurs
-        triggers = injector.async_build_triggers_from_entities(self.entry.options[CONF_ENTITIES])
+        triggers = injector.async_build_triggers_from_entities(self.entry.options[CONF_SCREENS][-1]["entities"])
         # Exactement 2 déclencheurs uniques : light.living_room et switch.hallway
         self.assertEqual(len(triggers), 2)
         entity_ids = [t["name"] for t in triggers]

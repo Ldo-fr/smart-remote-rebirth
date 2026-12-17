@@ -8,7 +8,7 @@
 | :--- | :--- |
 | **Nom du projet** | Smart Remote Rebirth (`smart_remote_rebirth`) |
 | **Statut du document** | **Source Unique de Vérité (Single Source of Truth)** |
-| **Version actuelle** | `0.12.0` (Jalons v0.4 à v0.12 complétés) |
+| **Version actuelle** | `0.13.0` (Jalons v0.4 à v0.13 complétés) |
 | **Qualité Home Assistant** | Niveau **Platinum** de l'Integration Quality Scale (`quality_scale.yaml`) |
 | **Matériel cible** | Sevenhugs Smart Remote (Modèle `SR1A`, FCC ID `2AEVC-SR1A`) |
 | **Firmware de référence** | `0.76.4-19.6.3-ae` (`API Version 31`, `Min Version 24`) |
@@ -108,6 +108,7 @@ smart-remote-rebirth/
 │       ├── manifest.json                   # Métadonnées Home Assistant / HACS
 │       ├── quality_scale.yaml              # Suivi des règles de l'Integration Quality Scale (niveau Platinum)
 │       ├── runtime.py                      # Données d'exécution de l'entrée (entry.runtime_data)
+│       ├── screens.py                      # Écrans Home Assistant des options (lecture, migration, ordre du carrousel)
 │       ├── services.py                     # Enregistrement et traitement des services de l'intégration
 │       ├── services.yaml                   # Définitions UI des services (set_carousel_order, restore_screens)
 │       ├── strings.json                    # Chaînes de référence du ConfigFlow / OptionsFlow / Entités
@@ -260,24 +261,29 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
    - En cas de télécommande en veille lors de la synchronisation, absorbe l'erreur sans crash et active `_pending_resync = True`.
 4. **Envoi au démarrage uniquement si nécessaire** :
    - L'envoi de démarrage attend que Home Assistant ait fini de démarrer (`async_at_started`) : avant, les entités des autres intégrations ne sont pas encore chargées et leurs noms conviviaux manquent.
-   - Il est sauté si les boutons sont identiques à ceux du dernier envoi réussi : une empreinte (`last_sync_fingerprint`, dans `entry.data`) couvre les boutons, le titre de l'écran Home Assistant, son épinglage et l'ordre du carrousel. Elle est effacée avant chaque envoi et enregistrée après un envoi réussi.
-   - L'envoi a quand même lieu si l'écran Home Assistant a disparu de la télécommande, ou si l'utilisateur enregistre le formulaire du carrousel (qui pose l'option ponctuelle `trigger_resync`). La raison de l'envoi est journalisée.
+   - Chaque écran Home Assistant a son empreinte (boutons), enregistrée avec l'appareil Webhooks créé pour lui (`pushed_screens`, dans `entry.data`) après chaque envoi réussi. Seuls les écrans dont l'empreinte a changé sont renvoyés.
+   - Les noms des écrans et l'ordre du carrousel ont leur propre empreinte (`last_sync_fingerprint`) : ils s'appliquent par `PATCH /api/settings`, sans renvoyer de boutons. Quand rien n'a changé, le démarrage n'envoie aucune requête.
+   - Un écran est quand même renvoyé s'il a disparu de la télécommande, ou si l'utilisateur enregistre les paramètres avancés ou appuie sur `force_sync` (renvoi de tous les écrans). Les appareils Webhooks qui ne correspondent à aucun écran sont supprimés. La raison de chaque envoi est journalisée.
 
 ### FR-6 : Ordonnancement du Carrousel et Écrans (`carousel.py` & `OptionsFlow`)
-1. **Menu d'accueil de l'Options Flow (`⚙️ Configurer`)** : `async_show_menu` avec deux entrées traduites :
-   - **`🏠 Carrousel & entités Home Assistant`** : formulaire des entités, de l'ordre du carrousel et des paramètres avancés (`async_step_carousel`).
-   - **`✏️ Renommer ou masquer un écran`** : choix d'un écran de la télécommande (`async_step_screen`), puis son nom et sa visibilité (`async_step_screen_edit`), écrits directement sur la télécommande. L'écran Home Assistant n'y figure pas : son titre est un paramètre avancé du carrousel. Une télécommande endormie affiche une erreur et garde le formulaire ouvert.
-2. **Ordonnancement non-destructif du carrousel (`carousel_order`)** :
-   - Épingle par défaut l'écran Home Assistant (`sevenhugs.control.webhooks:*`) en 1ère position du carrousel et le renomme `"Home Assistant"` via `PATCH /api/settings`.
-   - Permet de réordonner, renommer ou masquer n'importe quel écran par son nom convivial, l'alias `"home_assistant"` ou son `component_id` via l'Options Flow ou le service `smart_remote_rebirth.set_carousel_order`.
-3. **Grilles `6x12` : hors périmètre depuis la 0.12** : l'éditeur de grilles et les services `set_custom_ui_layout` / `restore_custom_ui_layout` ont été retirés (complexes pour un usage rare). Les grilles déjà personnalisées restent sur la télécommande ; l'API `SrCustomUiApi` reste documentée dans `docs/PROTOCOL_AND_API.md`.
+1. **Menu d'accueil de l'Options Flow (`⚙️ Configurer`)** : `async_show_menu` avec quatre entrées traduites :
+   - **`🏠 Écrans Home Assistant`** : liste des écrans avec leur nombre de boutons, et `➕ Ajouter un écran` (`async_step_ha_screens`). Le formulaire d'un écran (`async_step_ha_screen_edit`) règle son nom (obligatoire, unique), ses entités (leur ordre donne celui des boutons) et permet de le supprimer.
+   - **`↕️ Ordre des écrans`** : pastilles `🏠` (écrans Home Assistant) et `📟` (autres appareils) à réordonner ; `✕` sur une pastille `📟` supprime définitivement l'appareil (`async_step_carousel`).
+   - **`✏️ Renommer ou masquer un écran`** : choix d'un écran `📟` de la télécommande (`async_step_screen`), puis son nom et sa visibilité (`async_step_screen_edit`), écrits directement sur la télécommande. Une télécommande endormie affiche une erreur et garde le formulaire ouvert.
+   - **`⚙️ Paramètres avancés`** : intervalle de rafraîchissement et délai d'attente ; les enregistrer renvoie tous les écrans.
+2. **Plusieurs écrans Home Assistant (`screens.py`)** :
+   - Les options gardent la liste `screens` (`id`, `name`, `entities`). Chaque écran devient un appareil `sevenhugs.control.webhooks:*` distinct sur la télécommande (plusieurs peuvent coexister, et un écran de 20 boutons défile : vérifié sur la vraie télécommande).
+   - L'ordre enregistré (`carousel_order`) désigne un écran Home Assistant par `home_assistant:<id>`, résolu vers son appareil du moment. Sans ordre enregistré, les écrans Home Assistant passent en tête.
+   - Migration de la 0.12 (`async_migrate_entry`, version mineure 2) : les entités et le titre deviennent un premier écran, placé en tête si l'option d'épinglage l'était, sinon à sa place.
+3. **Ordonnancement non-destructif du carrousel** : le service `smart_remote_rebirth.set_carousel_order` réordonne, renomme ou masque n'importe quel écran par son nom convivial, l'alias `"home_assistant"` ou son `component_id`, et peut épingler les écrans Home Assistant en tête (`pin_ha_first`).
+4. **Grilles `6x12` : hors périmètre depuis la 0.12** : l'éditeur de grilles et les services `set_custom_ui_layout` / `restore_custom_ui_layout` ont été retirés (complexes pour un usage rare). Les grilles déjà personnalisées restent sur la télécommande ; l'API `SrCustomUiApi` reste documentée dans `docs/PROTOCOL_AND_API.md`.
 
 ### FR-7 : Sauvegarde et Restauration des Écrans (`backup.py` & `restore_screens`)
 1. **Sauvegarde** : le bouton `backup_config` (FR-3) enregistre l'ordre, les noms et la visibilité du carrousel.
 2. **Restauration (`smart_remote_rebirth.restore_screens`)** :
    - Remet l'ordre, les noms et la visibilité du carrousel. Les grilles `6x12` des sauvegardes faites avant la 0.12 sont ignorées.
    - Les écrans supprimés depuis la sauvegarde sont ignorés et listés dans la réponse du service ; les écrans ajoutés depuis restent en fin de carrousel.
-   - L'écran Home Assistant, recréé sous un nouvel identifiant à chaque envoi des boutons, est retrouvé par son préfixe `sevenhugs.control.webhooks:` ; l'option de titre de l'écran reprend le nom sauvegardé.
+   - Les écrans Home Assistant, recréés sous un nouvel identifiant à chaque renvoi de leurs boutons, sont retrouvés par leur nom (ou, s'il n'y en a qu'un de chaque côté, par leur préfixe `sevenhugs.control.webhooks:`). Leurs noms ne sont pas réécrits : ils viennent des options.
 3. **Limites** : la sauvegarde ne contient ni les appareils eux-mêmes ni leurs codes infrarouges. Un appareil supprimé puis rajouté obtient en général un nouvel identifiant, si bien qu'une réinitialisation d'usine ne peut pas être annulée ainsi.
 
 ---
@@ -323,9 +329,14 @@ Conformément aux capacités réelles de l'API `/api/settings` du firmware `v0.7
 - **Envoi au démarrage** (FR-5) : uniquement une fois Home Assistant démarré, et seulement si les boutons ont changé.
 - **Nettoyage** : retrait des alias `Sevenhugs*` et du code de compatibilité devenu inutile.
 
-### ✅ Jalon v0.12 (Actuel) — Simplification de la Configuration
+### ✅ Jalon v0.12 — Simplification de la Configuration
 - **Retrait de la personnalisation des grilles `6x12`** : éditeur, services `set_custom_ui_layout` et `restore_custom_ui_layout`, grilles de la sauvegarde.
 - **Nouvel écran « Renommer ou masquer un écran »** dans `⚙️ Configurer`, et menu d'accueil traduit.
+
+### ✅ Jalon v0.13 (Actuel) — Plusieurs Écrans Home Assistant
+- **Écrans Home Assistant multiples** (FR-6) : chacun avec son nom, ses entités et l'ordre de ses boutons, gérés depuis `⚙️ Configurer > 🏠 Écrans Home Assistant`.
+- **Ordre des écrans** : pastilles `🏠` et `📟` ensemble ; le titre et l'épinglage disparaissent des paramètres avancés.
+- **Envoi au plus juste** (FR-5) : seuls les écrans modifiés sont renvoyés ; noms et ordre s'appliquent sans renvoi.
 
 ### 💡 Jalon v1.0 (Long Terme / Exploratoire) — Interfaces Riches Natives
 - **Objectif** : piloter des entités Home Assistant avec les écrans riches du firmware (`sevenhugs.ui.light` avec variateur et couleurs, écrans média), au lieu des boutons de l'écran Webhooks.

@@ -20,7 +20,6 @@ from custom_components.smart_remote_rebirth.carousel import merge_carousel_order
 from custom_components.smart_remote_rebirth.client import SmartRemoteConnectionError
 from custom_components.smart_remote_rebirth.const import (
     CONF_AUTO_SYNC_WEBHOOKS,
-    CONF_CAROUSEL_ORDER,
     CONF_CLIENT_PRIVATE_KEY,
     CONF_CLIENT_PUBLIC_KEY,
     CONF_CONTROLLER_ID,
@@ -31,7 +30,7 @@ from custom_components.smart_remote_rebirth.const import (
     CONF_REMOTE_PUBLIC_KEY,
     CONF_SERIAL_NUMBER,
 )
-from tests.conftest import new_options_flow, setup_via_ha, unload_via_ha
+from tests.conftest import setup_via_ha, unload_via_ha
 from tests.mock_remote import MockSmartRemoteServer
 from tests.unittest_compat import UnittestAssertions
 
@@ -58,7 +57,7 @@ class TestMergeCarouselOrder(UnittestAssertions):
         # 1. Renommage + épinglage automatique de l'écran Home Assistant en 1ère position
         pinned = merge_carousel_order(
             current,
-            webhook_screen_name="Home Assistant",
+            names={"sevenhugs.control.webhooks:1": "Home Assistant"},
             pin_ha_first=True,
         )
         self.assertEqual(pinned[0]["id"], "sevenhugs.control.webhooks:1")
@@ -72,7 +71,7 @@ class TestMergeCarouselOrder(UnittestAssertions):
                 {"id": "Bose SOLO5", "name": "Barre Bose", "hidden": True},
                 "home_assistant",
             ],
-            webhook_screen_name="Maison HA",
+            names={"sevenhugs.control.webhooks:1": "Maison HA"},
             pin_ha_first=False,
         )
         self.assertEqual(
@@ -158,39 +157,6 @@ class TestJalonV06EndToEndIntegration(UnittestAssertions):
         await unload_via_ha(self.hass, self.entry)
 
 
-    async def test_options_flow_records_reordered_carousel_devices(self) -> None:
-        """Vérifie que le réordonnancement des pastilles 📟 dans l'Options Flow enregistre CONF_CAROUSEL_ORDER."""
-        await setup_via_ha(self.hass, self.entry)
-        sync_task = self.entry.runtime_data.sync_task
-        if sync_task is not None:
-            await sync_task
-
-        flow = new_options_flow(self.hass, self.entry)
-        flow.hass = self.hass
-
-        # Affichage initial du formulaire (ordre actuel : Panasonic TV puis Bose SOLO5)
-        await flow.async_step_init(None)
-
-        # Soumission avec Bose SOLO5 placé AVANT Panasonic TV
-        res = await flow.async_step_init({
-            CONF_ENTITIES: [
-                "sevenhugs.control.infrared:SOLO5_M3708_fff1980f",
-                "sevenhugs.control.infrared:osm_T3825_31572c5c",
-                "light.salon",
-            ],
-        })
-        self.assertEqual(
-            res["data"][CONF_CAROUSEL_ORDER],
-            [
-                "sevenhugs.control.infrared:SOLO5_M3708_fff1980f",
-                "sevenhugs.control.infrared:osm_T3825_31572c5c",
-            ],
-        )
-        self.assertEqual(res["data"][CONF_ENTITIES], ["light.salon"])
-
-        await unload_via_ha(self.hass, self.entry)
-
-
 # ============================================================================
 # Renommer ou masquer un écran (⚙️ Configurer)
 # ============================================================================
@@ -202,7 +168,7 @@ async def _open_screen_editor(hass: HomeAssistant, entry: ConfigEntry, screen_id
     """Ouvre ⚙️ Configurer, choisit « Renommer ou masquer un écran » puis l'écran donné."""
     menu = await hass.config_entries.options.async_init(entry.entry_id)
     assert menu["type"] is FlowResultType.MENU
-    assert menu["menu_options"] == ["carousel", "screen"]
+    assert menu["menu_options"] == ["ha_screens", "carousel", "screen", "advanced"]
     choose = await hass.config_entries.options.async_configure(menu["flow_id"], {"next_step_id": "screen"})
     assert choose["type"] is FlowResultType.FORM
     assert choose["step_id"] == "screen"

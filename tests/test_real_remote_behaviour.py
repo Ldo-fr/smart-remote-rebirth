@@ -11,8 +11,8 @@ from homeassistant.helpers import entity_registry as er
 import pytest
 
 from custom_components.smart_remote_rebirth.client import SmartRemoteRequestError
-from custom_components.smart_remote_rebirth.const import CONF_ENTITIES, DOMAIN, SERVICE_SET_CAROUSEL_ORDER
-from tests.conftest import async_set_options
+from custom_components.smart_remote_rebirth.const import DOMAIN, SERVICE_SET_CAROUSEL_ORDER
+from tests.conftest import async_set_options, screens_option
 from tests.mock_remote import MockSmartRemoteServer
 
 
@@ -121,7 +121,7 @@ async def test_webhook_screen_is_renamed_through_its_device(
 ) -> None:
     """La télécommande ignore les noms du carrousel : l'écran webhook est renommé par PUT /api/devices."""
     hass.states.async_set("light.kitchen", "off", {"friendly_name": "Cuisine"})
-    await async_set_options(hass, loaded_entry, **{CONF_ENTITIES: ["light.kitchen"]})
+    await async_set_options(hass, loaded_entry, **screens_option(["light.kitchen"]))
 
     screen = _screen(remote, "sevenhugs.control.webhooks:")
     assert screen["name"] == "Home Assistant"

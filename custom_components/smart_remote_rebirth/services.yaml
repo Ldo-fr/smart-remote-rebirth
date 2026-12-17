@@ -4,21 +4,14 @@ set_carousel_order:
   fields:
     items:
       name: Carousel screens
-      description: Ordered list of screen names, IDs (e.g. "Bose SOLO5", "home_assistant"), or dicts with "id", "name", and "hidden". Unlisted screens are kept at the end.
+      description: Ordered list of screen names or IDs (e.g. "Bose SOLO5", "Living room"), or dicts with "id", "name", and "hidden". Unlisted screens are kept at the end.
       required: false
-      example: '["home_assistant", "Panasonic TV", {"id": "Bose SOLO5", "name": "Barre Bose", "hidden": false}]'
+      example: '["Living room", "Panasonic TV", {"id": "Bose SOLO5", "name": "Barre Bose", "hidden": false}]'
       selector:
         object:
-    webhook_screen_name:
-      name: Home Assistant screen title
-      description: Title displayed at the top of the Home Assistant webhooks screen on the remote.
-      required: false
-      example: "Home Assistant"
-      selector:
-        text:
     pin_ha_first:
-      name: Pin Home Assistant screen first
-      description: Place the Home Assistant webhooks screen at the first position of the carousel.
+      name: Pin Home Assistant screens first
+      description: Place the Home Assistant screens at the start of the carousel.
       required: false
       default: false
       selector:
@@ -33,7 +26,7 @@ set_carousel_order:
 
 restore_screens:
   name: Restore screens from backup
-  description: Write back the screens saved by the "Backup configuration" button (carousel order, names and visibility). Screens deleted since the backup are skipped; screens added since stay at the end of the carousel. The Home Assistant screen is found even after being recreated, and its title setting takes back the saved name. Infrared devices themselves are not recreated. Returns the number of screens restored and the screens that are missing.
+  description: Write back the screens saved by the "Backup configuration" button (carousel order, names and visibility). Screens deleted since the backup are skipped; screens added since stay at the end of the carousel. Home Assistant screens are found by name even after being recreated; their names stay those set in Configure. Infrared devices themselves are not recreated. Returns the number of screens restored and the screens that are missing.
   fields:
     entry_id:
       name: Smart Remote

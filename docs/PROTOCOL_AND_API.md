@@ -261,6 +261,7 @@ En envoyant des requêtes `POST` en JSON (en clair, avec l'en-tête `Cookie: 7HU
 6. **Finalisation (`state = "done"`)** :
    - Crée et persiste l'appareil `sevenhugs.control.webhooks` et ses commandes sur la télécommande.
    - Chaque passage par l'assistant crée un **nouvel** appareil, avec un nouvel identifiant (`sevenhugs.control.webhooks:<8 caractères hexadécimaux>`) : l'intégration supprime ensuite l'ancien avec `DELETE /api/devices`.
+   - Plusieurs appareils Webhooks peuvent coexister : un essai de décembre 2026 (firmware v0.76.4) a créé un deuxième appareil à côté de l'écran Home Assistant, sans toucher le premier. Chacun est un écran distinct du carrousel, nommé « Webhooks » par défaut et ajouté en fin de carrousel. L'appareil d'essai a reçu 20 déclencheurs, tous enregistrés (`GET /api/custom/sevenhugs.control.webhooks:<id>/commands`) et affichés dans un écran qui défile. `DELETE /api/devices` le supprime ensuite sans effet sur l'autre.
 
 ### 4.3. Limite connue : format exact des requêtes
 Le format attendu par `setup.lua` pour désigner un élément d'une liste ou remplir un champ n'est pas connu : il était défini par l'application web du CDN, absente de l'APK. `AsyncSmartRemoteClient.build_lua_payload` envoie donc la même valeur sous plusieurs noms de champs (`id`, `item`, `value`, `method`…) et dans plusieurs conteneurs (`values`, `inputs`, `form`…). Cela fonctionne sur le firmware v0.76.4, sans qu'on sache lequel est réellement lu.

@@ -45,8 +45,8 @@ Native **Home Assistant** integration (compatible with HACS / Marketplace) and l
 | **Bidirectional Control (Local Webhooks)** | ✅ Operational | Secure touch screen button presses reception (`local_only=True`, secret webhook URL, only the entities you expose can be controlled) triggering instantaneous HA services (`light`, `switch`, `scene`, `media_player`, etc.). |
 | **Automation Events** | ✅ Operational | Systematic firing of the `smart_remote_button_pressed` event on the Home Assistant event bus. |
 | **Deep Sleep Management** | ✅ Operational | Tolerance to Wi-Fi sleep cycles when the remote sleeps and seamless keep-alive reconnection when picked up; a button sync that failed while the remote was asleep is retried automatically on wake-up. |
-| **Entity Management & Cleanup (Options Flow)** | ✅ Operational | Graphical UI in Home Assistant to select exposed entities and permanently delete legacy carousel devices/groups. |
-| **Carousel Ordering & Screen Renaming** | ✅ Operational | Reorder screens in the remote carousel, rename or hide screens, and pin the Home Assistant screen first via UI or `smart_remote_rebirth.set_carousel_order`. |
+| **Home Assistant Screens (Options Flow)** | ✅ Operational | One or more Home Assistant screens on the remote, each with its own name and buttons (the entities you choose, in your order), managed from the Home Assistant UI. |
+| **Carousel Ordering & Screen Renaming** | ✅ Operational | Reorder screens in the remote carousel (Home Assistant screens included), rename or hide screens, and permanently delete devices, via UI or `smart_remote_rebirth.set_carousel_order`. |
 | **Lua Assistant Injector** | ✅ Operational | Automated webhook button provisioning pushed directly to the remote's embedded HTTP server. |
 | **Maintenance Buttons & HA Diagnostics** | ✅ Operational | Dedicated buttons (`force_sync`, `ping`, `backup_config`), screen restore from the backup (`restore_screens`) and anonymized Home Assistant diagnostics download (`diagnostics.py`). |
 | **Native Rich UI Screens (`sevenhugs.ui.light` / `sevenhugs.ui.media`)** | 🔬 Explored, on hold | Using the firmware's own screens (dimmer, colours, media controls) for Home Assistant entities. A trial through Home Assistant's `emulated_hue` created real light screens, but turning colour lights on fails because of an `emulated_hue` bug. See [`docs/PROTOCOL_AND_API.md` § 5](docs/PROTOCOL_AND_API.md). |
@@ -109,11 +109,15 @@ Once the integration is installed and Home Assistant has restarted:
 
 Click the **⚙️ Configure** gear icon on the **Smart Remote Rebirth** integration card in **Settings > Devices & Services**, then choose:
 
-1. **🏠 Carousel & Home Assistant entities**:
-   - Add or remove Home Assistant entities (`light`, `switch`, `scene`, `script`, `media_player`, etc.) exposed on the remote.
-   - Reorder the `📟` device chips to change the carousel order on the remote, or click `✕` on a device chip to permanently delete it.
-   - Under **Advanced settings**, set the Home Assistant screen title (default: `"Home Assistant"`) and choose whether to pin it in 1st position of the carousel.
-2. **✏️ Rename or hide a screen**: pick a screen of the remote, then change its name or hide it from the carousel. Wake the remote (pick it up) before submitting.
+1. **🏠 Home Assistant screens**: the list of your Home Assistant screens with their number of buttons. Pick one to change it, or **➕ Add a screen**:
+   - **Name**: the title shown on the remote (for example `Living room`, `Bedroom`);
+   - **Entities**: the Home Assistant entities (`light`, `switch`, `scene`, `script`, `media_player`, etc.) shown as buttons on this screen. Drag them to change the order of the buttons;
+   - **Delete this screen**: removes it from the remote.
+
+   Only the screens you changed are pushed again to the remote. A new screen goes to the end of the carousel.
+2. **↕️ Screen order**: drag the `🏠` (Home Assistant) and `📟` (other devices of the remote) chips to change the carousel order. Click `✕` on a `📟` chip to permanently delete that device; a Home Assistant screen is deleted from its own form instead.
+3. **✏️ Rename or hide a screen**: pick a `📟` screen of the remote, then change its name or hide it from the carousel. Wake the remote (pick it up) before submitting.
+4. **⚙️ Advanced settings**: polling interval and timeout. Saving them also pushes all the Home Assistant screens again.
 
 Automations can also use these actions (**Developer Tools > Actions**):
 - `smart_remote_rebirth.set_carousel_order`: reorder, rename or hide screens;
@@ -122,6 +126,8 @@ Automations can also use these actions (**Developer Tools > Actions**):
 With several Smart Remotes, these actions require the `entry_id` field (the **Smart Remote** picker) to choose the target remote.
 
 > [!NOTE]
+> **Upgrading to 0.13:** your entities become a first Home Assistant screen, with the title you had set, at the place it had in the carousel. The *Pin first* option is gone: the screen order decides. The `webhook_screen_name` field of `smart_remote_rebirth.restore_screens` is removed (the names of Home Assistant screens now come from their own settings); remove it from your automations if you used it.
+>
 > **Version 0.12 removed the 6x12 grid editor** and the `set_custom_ui_layout` / `restore_custom_ui_layout` actions. Grids you already customized stay as they are on the remote. Remove these actions from your automations if you used them.
 
 ---
@@ -129,7 +135,7 @@ With several Smart Remotes, these actions require the `entry_id` field (the **Sm
 ## 💾 Backing Up & Restoring Screens
 
 1. Press the **Backup configuration** button on the device page. Home Assistant saves the carousel (order, screen names, hidden screens). Its attributes show when it was taken and how many screens it holds. Each press replaces the previous backup.
-2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel. The Home Assistant screen is found even though it is recreated each time the buttons are pushed, and its title setting (**⚙️ Configure > Advanced settings**) takes back the saved name.
+2. To put the screens back, for example after a wrong edit, call the `smart_remote_rebirth.restore_screens` action (**Developer Tools > Actions**). Screens deleted since the backup are skipped and listed in the response; screens added since stay at the end of the carousel. Home Assistant screens are found by their name, even though each one is recreated when its buttons are pushed again. Their names are not changed by a restore: they come from **⚙️ Configure > 🏠 Home Assistant screens**.
 
 > [!NOTE]
 > The backup covers what the integration can write back. It does **not** contain the devices themselves or their infrared codes, and it only applies to devices still on the remote: a device deleted and added again usually gets a new identifier, so a factory reset cannot be undone this way. The official app relinked a reset remote to its configuration through the Sevenhugs cloud, which no longer exists.
@@ -138,10 +144,10 @@ With several Smart Remotes, these actions require the `entry_id` field (the **Sm
 
 ## 🔄 Data Updates
 
-- Home Assistant polls the remote over your local network every **60 seconds** by default. Change it under **⚙️ Configure > Advanced settings > Polling interval** (15 to 300 seconds).
+- Home Assistant polls the remote over your local network every **60 seconds** by default. Change it under **⚙️ Configure > ⚙️ Advanced settings > Polling interval** (15 to 300 seconds).
 - The remote turns its Wi-Fi off while it sleeps. A missed poll is normal: the remote is only marked **disconnected** after **3 missed polls in a row**, and it is marked connected again on the next successful poll.
 - Picking up the remote or pressing one of its Home Assistant buttons wakes it. The integration polls it right away, and pushes the buttons again if an earlier push failed while it was asleep.
-- When Home Assistant has finished starting, the buttons are pushed to the remote only if they changed since the last successful push (exposed entities, screen title, carousel order) or if the Home Assistant screen is missing from the remote. To push them anyway, open **⚙️ Configure > 🏠 Carousel & Home Assistant entities** and submit the form.
+- When Home Assistant has finished starting, a Home Assistant screen is pushed to the remote only if its buttons changed since its last successful push or if it is missing from the remote. Screen names and the carousel order are applied without pushing the buttons again. To push all the screens anyway, open **⚙️ Configure > ⚙️ Advanced settings** and submit the form, or press the **Force sync** button.
 - Button presses do not wait for polling: the remote calls Home Assistant directly through the webhook.
 
 ---
@@ -185,7 +191,7 @@ automation:
 ## ⚠️ Known Limitations
 
 - **Sleeping remote:** while the remote sleeps, Home Assistant cannot reach it. Carousel changes, screen edits and the configuration backup fail until it wakes up (pick it up and try again).
-- **One Home Assistant screen:** your entities appear as buttons on a single "Home Assistant" screen. Each push replaces all its buttons.
+- **Pushing a screen recreates it:** the firmware cannot change the buttons of an existing screen, so a Home Assistant screen whose buttons changed is recreated (same name and place in the carousel, new identifier on the remote).
 - **Frozen firmware:** the remote runs firmware `0.76.4`, which will never be updated. Features that depended on the Sevenhugs cloud (infrared code database, Point Mode, weather) are gone and are not recreated.
 - **No battery sensor:** this firmware does not report the battery level or the charging state over its local API.
 - **Renaming a screen renames its device** on the remote, because the firmware takes a screen's name from its device.
@@ -202,7 +208,7 @@ automation:
 - **Buttons of the remote do nothing:**
   - check that the entity is exposed in **⚙️ Configure**, since entities that are not exposed are refused;
   - the remote calls the **Local network** URL set in **Settings > System > Network**: it must be an address the remote can reach on your Wi-Fi;
-  - after changing it, open **⚙️ Configure > 🏠 Carousel & Home Assistant Entities** and save: the buttons are pushed again with the new URL.
+  - after changing it, press **Force sync** (or save **⚙️ Configure > ⚙️ Advanced settings**): the buttons are pushed again with the new URL.
 - **Home Assistant asks to authenticate again:** the remote was reset or forgot Home Assistant. Follow the notification to pair it again; options and the webhook are kept.
 - **Reporting a bug:** enable debug logs, then download the diagnostics from the device page (no keys or secrets are included) and attach both to the issue.
 
@@ -216,7 +222,7 @@ automation:
 
 ## 🗑️ Removing the Integration
 
-1. *(Optional)* Open **⚙️ Configure > 🏠 Carousel & Home Assistant Entities** and click `✕` on the Home Assistant screen chip to remove it from the remote. Otherwise it stays in the carousel, but its buttons stop working once the integration is removed.
+1. *(Optional)* Open **⚙️ Configure > 🏠 Home Assistant screens** and delete each screen to remove it from the remote. Otherwise they stay in the carousel, but their buttons stop working once the integration is removed.
 2. In **Settings > Devices & Services**, open the **Smart Remote Rebirth** card, click the **⋮** menu of the remote and select **Delete**. The webhook, the entities and the saved configuration backup are deleted with it.
 3. To uninstall the files as well: in **HACS**, open **Smart Remote Rebirth**, click **⋮ > Remove**, then restart Home Assistant. With a manual installation, delete the `custom_components/smart_remote_rebirth` folder and restart.
 

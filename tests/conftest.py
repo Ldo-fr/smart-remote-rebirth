@@ -19,10 +19,16 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, Co
 import pytest
 
 from custom_components.smart_remote_rebirth.config_flow import SmartRemoteConfigFlow, SmartRemoteOptionsFlowHandler
-from custom_components.smart_remote_rebirth.const import DOMAIN
+from custom_components.smart_remote_rebirth.const import CONF_SCREENS, DOMAIN
 from tests.mock_remote import MockSmartRemoteServer
 
 PIN = "12345678"
+HA_SCREEN_ID = "s1"
+
+
+def screens_option(entities: list[str], name: str = "Home Assistant", screen_id: str = HA_SCREEN_ID) -> dict[str, object]:
+    """Options d'un seul écran Home Assistant avec ces entités (à passer à ``async_set_options``)."""
+    return {CONF_SCREENS: [{"id": screen_id, "name": name, "entities": list(entities)}]}
 
 
 @pytest.fixture(autouse=True)

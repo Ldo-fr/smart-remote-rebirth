@@ -61,32 +61,46 @@
         "title": "Configuration de la Smart Remote",
         "description": "Que voulez-vous modifier ?",
         "menu_options": {
-          "carousel": "🏠 Carrousel & entités Home Assistant",
-          "screen": "✏️ Renommer ou masquer un écran"
+          "ha_screens": "🏠 Écrans Home Assistant",
+          "carousel": "↕️ Ordre des écrans",
+          "screen": "✏️ Renommer ou masquer un écran",
+          "advanced": "⚙️ Paramètres avancés"
+        }
+      },
+      "ha_screens": {
+        "title": "Écrans Home Assistant",
+        "description": "Chaque écran regroupe des boutons qui pilotent vos entités. Le nombre entre parenthèses est le nombre de boutons.",
+        "data": {
+          "screen": "Écran"
+        }
+      },
+      "ha_screen_edit": {
+        "title": "Écran Home Assistant",
+        "description": "L'ordre des entités donne l'ordre des boutons. Seul cet écran est renvoyé à la télécommande : réveillez-la (prenez-la en main) pour qu'il apparaisse tout de suite.",
+        "data": {
+          "name": "Nom de l'écran",
+          "entities": "Boutons (entités)",
+          "delete": "Supprimer cet écran"
         }
       },
       "carousel": {
-        "title": "Carrousel & Entités Home Assistant",
-        "description": "Gérez les appareils et boutons présents sur votre télécommande :\n• Cliquez sur la croix (✕) à côté d'un élément pour le supprimer.\n• Cliquez dans la liste pour rechercher et ajouter une entité Home Assistant.\n• Réorganisez l'ordre des éléments pour modifier leur ordre d'affichage sur la télécommande.",
+        "title": "Ordre des écrans",
+        "description": "Réorganisez les écrans pour changer leur ordre sur la télécommande. Cliquez sur ✕ à côté d'un appareil 📟 pour le supprimer définitivement de la télécommande. Les écrans 🏠 se suppriment depuis **Écrans Home Assistant**.",
         "data": {
-          "entities": "Éléments installés sur la télécommande (boutons 🏠 & écrans 📟)"
-        },
-        "sections": {
-          "advanced_settings": {
-            "name": "Paramètres avancés",
-            "description": "Réglages techniques de communication avec la télécommande.",
-            "data": {
-              "webhook_screen_name": "Titre de l'écran Home Assistant sur la télécommande",
-              "pin_ha_first": "Épingler l'écran Home Assistant en 1ère position du carrousel",
-              "polling_interval": "Intervalle de rafraîchissement (secondes)",
-              "timeout": "Délai d'attente des requêtes (secondes)"
-            }
-          }
+          "order": "Écrans du carrousel"
+        }
+      },
+      "advanced": {
+        "title": "Paramètres avancés",
+        "description": "Réglages de communication avec la télécommande. Enregistrer renvoie aussi tous les écrans Home Assistant à la télécommande.",
+        "data": {
+          "polling_interval": "Intervalle de rafraîchissement (secondes)",
+          "timeout": "Délai d'attente des requêtes (secondes)"
         }
       },
       "screen": {
         "title": "Renommer ou masquer un écran",
-        "description": "Choisissez l'écran de la télécommande à modifier. Le titre de l'écran Home Assistant se règle dans **Carrousel & entités Home Assistant**, sous Paramètres avancés.",
+        "description": "Choisissez l'écran de la télécommande à modifier. Les écrans Home Assistant se renomment dans **Écrans Home Assistant**.",
         "data": {
           "screen": "Écran"
         }
@@ -101,10 +115,12 @@
       }
     },
     "error": {
-      "cannot_connect": "La télécommande n'a pas répondu. Prenez-la en main pour la réveiller, puis réessayez."
+      "cannot_connect": "La télécommande n'a pas répondu. Prenez-la en main pour la réveiller, puis réessayez.",
+      "screen_name_required": "Donnez un nom à l'écran.",
+      "screen_name_exists": "Un autre écran Home Assistant porte déjà ce nom."
     },
     "abort": {
-      "no_screens": "Aucun écran à renommer : la télécommande n'a pas encore été lue, ou elle n'a que l'écran Home Assistant. Réveillez-la puis réessayez."
+      "no_screens": "Aucun écran à renommer : la télécommande n'a pas encore été lue, ou elle n'a que des écrans Home Assistant. Réveillez-la puis réessayez."
     }
   },
   "entity": {
@@ -170,6 +186,13 @@
     },
     "screens_restore_failed": {
       "message": "Échec de la restauration des écrans sur la Smart Remote : {error}"
+    }
+  },
+  "selector": {
+    "ha_screen": {
+      "options": {
+        "new": "➕ Ajouter un écran"
+      }
     }
   }
 }

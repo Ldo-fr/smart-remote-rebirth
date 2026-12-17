@@ -34,7 +34,10 @@ def test_code_raises_translated_errors() -> None:
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_every_raised_error_is_translated_with_its_placeholders(language: str) -> None:
     exceptions = _load(language)["exceptions"]
+    selectors = _load(language)["selector"]
     for key, placeholders in _raised_translation_keys().items():
+        if key in selectors:  # libellés d'un sélecteur de formulaire, pas une erreur
+            continue
         assert key in exceptions, f"{language} : message manquant pour {key}"
         message = exceptions[key]["message"]
         used = {name for _, name, _, _ in string.Formatter().parse(message) if name}

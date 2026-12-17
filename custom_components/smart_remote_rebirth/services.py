@@ -23,13 +23,12 @@ except ImportError:  # Home Assistant antérieur à probatio, le fork de voluptu
 from .backup import async_load_backup
 from .const import (
     CONF_PIN_HA_FIRST,
-    CONF_WEBHOOK_SCREEN_NAME,
     DOMAIN,
     SERVICE_RESTORE_SCREENS,
     SERVICE_SET_CAROUSEL_ORDER,
 )
-from .entry_updates import async_update_entry_without_reload
 from .runtime import SmartRemoteData
+from .screens import get_pushed_screens, get_screens
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,7 +94,6 @@ SET_CAROUSEL_ORDER_SCHEMA = vol.All(
         {
             vol.Optional(ATTR_ITEMS): _carousel_items,
             vol.Optional(ATTR_CAROUSEL_ORDER): _carousel_items,
-            vol.Optional(CONF_WEBHOOK_SCREEN_NAME): _non_empty_string,
             vol.Optional(CONF_PIN_HA_FIRST): _boolean,
             **_ENTRY_ID_FIELD,
         }
@@ -159,7 +157,6 @@ async def _async_handle_set_carousel_order(hass: HomeAssistant, call: Any) -> No
     try:
         await client.async_update_carousel_order(
             data.get(ATTR_ITEMS),
-            webhook_screen_name=data.get(CONF_WEBHOOK_SCREEN_NAME),
             pin_ha_first=data.get(CONF_PIN_HA_FIRST, False),
         )
         await coordinator.async_request_refresh()
@@ -181,23 +178,20 @@ async def _async_handle_restore_screens(hass: HomeAssistant, call: Any) -> Servi
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_screens_backup")
     screens = backup["screens"]
 
+    # Les écrans Home Assistant sont retrouvés par leur nom : leur appareil change à chaque envoi
+    entry = runtime_data.coordinator.entry
+    pushed = get_pushed_screens(entry.data)
+    ha_screens = {
+        screen["name"]: pushed[screen["id"]]["device"] for screen in get_screens(entry.options) if screen["id"] in pushed
+    }
     try:
-        result = await runtime_data.client.async_restore_screens(dict(screens))
+        result = await runtime_data.client.async_restore_screens(dict(screens), ha_screens)
     except Exception as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="screens_restore_failed",
             translation_placeholders={"error": str(err)},
         ) from err
-
-    # Le titre de l'écran Home Assistant est un réglage de l'intégration, réappliqué à chaque envoi des
-    # boutons : il suit le nom restauré, sans recharger l'intégration (qui renverrait les boutons)
-    webhook_screen_name = result.pop("webhook_screen_name", None)
-    entry = runtime_data.coordinator.entry
-    if webhook_screen_name and entry.options.get(CONF_WEBHOOK_SCREEN_NAME) != webhook_screen_name:
-        async_update_entry_without_reload(
-            hass, entry, options={**entry.options, CONF_WEBHOOK_SCREEN_NAME: webhook_screen_name}
-        )
 
     if result["missing"]:
         _LOGGER.warning(
